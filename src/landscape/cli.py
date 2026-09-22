@@ -1,9 +1,13 @@
-"""Command-line entry point. `landscape run "<topic>"` and `landscape eval`
-land in M1/M3; for now this only proves the package installs and runs."""
+"""Command-line entry point. `landscape eval` lands in M3."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import click
+
+from landscape.export import default_output_path, render_markdown
+from landscape.pipeline.run import run_pipeline
 
 
 @click.group()
@@ -14,9 +18,26 @@ def main() -> None:
 @main.command()
 @click.argument("topic")
 @click.option("--from-stage", default=None, help="Resume the pipeline from this stage.")
-def run(topic: str, from_stage: str | None) -> None:
+@click.option(
+    "--output", "-o", "output", default=None, help="Path to write the Markdown landscape to."
+)
+def run(topic: str, from_stage: str | None, output: str | None) -> None:
     """Build a research landscape for TOPIC."""
-    raise NotImplementedError("landscape run: pipeline lands in M1 (see the build plan)")
+    if from_stage is not None:
+        raise NotImplementedError(
+            "--from-stage needs per-stage DB persistence, which lands in M5. Every "
+            "HTTP/LLM call is disk-cached, so re-running the whole pipeline for the "
+            "same topic already costs nothing."
+        )
+
+    landscape, papers, extractions, run_record = run_pipeline(topic)
+    markdown = render_markdown(topic, landscape, papers, extractions, run_record)
+
+    output_path = Path(output) if output else default_output_path(topic)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(markdown, encoding="utf-8")
+
+    click.echo(f"Wrote {output_path} — {len(papers)} papers, ${run_record.cost_usd:.4f}")
 
 
 @main.command()

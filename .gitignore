@@ -1,7 +1,9 @@
-# Project-local: SQLite DB and the disk cache for HTTP/LLM calls
+# Project-local: SQLite DB, the disk cache for HTTP/LLM calls, and generated
+# `landscape run` Markdown output
 *.db
 *.db-journal
 .cache/
+/output/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

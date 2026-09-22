@@ -72,6 +72,67 @@ prefix; same paper. `paper_id` in the gold files uses the canonical
 `retrieve.py` will assign the same paper once it's actually fetched;
 `s2_paper_id` is kept alongside for provenance.
 
+## M1 — Thin end-to-end version
+
+**`models.py` is plain Pydantic for now, not SQLModel tables.** Spec §6
+marks `Paper`, `Landscape` and `Run` as SQLModel tables, but their list-typed
+fields (`authors`, `reference_ids`, `edges`, etc.) need JSON columns and an
+engine, and persistence isn't built until M5. Rather than half-wire a DB
+schema now and revisit it at M5 anyway, all seven schemas are plain
+`BaseModel`s; M5 adds `table=True` + JSON columns + `db.py` on top of the
+same field definitions.
+
+**M1's `rank.py` only does the embedding pre-filter (spec §5.3.1), capped at
+the top 20** — the M1 acceptance criterion — instead of the full top ~60. It
+returns `(Paper, score)` pairs, not `RankedPaper` records, since the fields
+that make up a `RankedPaper` (`relevance`, `role`, `reason` from the LLM
+re-rank; `final_score` from the weighted formula) don't exist until M3. `M1`
+also skips quota-based selection (§5.3.4) entirely.
+
+**M1's `retrieve.py` is arXiv-only, with no enrichment or snowballing.**
+Snowballing (spec §5.2) needs a reference list, which only Semantic Scholar
+provides; enrichment likewise needs S2/OpenAlex. Both land in M2. Dedup for
+M1 is just arXiv ID then normalized title (the DOI step is moot with a
+single arXiv-only source).
+
+**M1's `synthesize.py` only clusters and labels themes.** Reading path,
+overview, citation edges and the "regenerate once, then drop" grounding
+retry (spec §5.5) all need data/calls M1 doesn't have yet (a stronger model
+call, real citation edges, a full selected-paper grounding check) — they
+land in M4. The one grounding-style check M1 *does* keep: an LLM-proposed
+anchor paper id that isn't actually in its cluster is dropped and replaced
+with the cluster's first paper, since that check is a few lines and keeps
+output from citing papers that aren't there.
+
+**Persistence and `--from-stage` are deferred to M5.** The non-negotiable
+"each stage saves to the DB" principle (spec §4) is real, but M1's
+acceptance criterion doesn't require it, and M5 is explicitly "app and
+persistence." In the meantime `landscape run` re-runs the whole pipeline
+every time, but every HTTP/LLM call is still disk-cached (spec §4's other
+non-negotiable principle), so a repeat run of the same topic costs nothing.
+`--from-stage` raises `NotImplementedError` rather than silently ignoring
+the flag.
+
+**Markdown export location: `./output/<slugified-topic>.md`**, gitignored.
+No existing convention to follow here; picked the simplest thing that keeps
+generated run artifacts out of the repo.
+
+**arXiv client uses `https://export.arxiv.org` with `follow_redirects=True`
+on the httpx client.** Discovered during the M1 live-verification run:
+arXiv now 301-redirects the documented `http://export.arxiv.org` API URL to
+`https`, and httpx doesn't follow redirects by default — an unmocked live
+run failed on this while the mocked test suite (which never hits the real
+redirect) passed. Fixed by using the `https` URL directly and still
+following redirects for resilience against future ones.
+
+**Live verification (2026-09-22).** `landscape run "RAG"` end-to-end against
+the real arXiv and OpenAI APIs: 20 papers selected, 4 themes, cost
+**$0.0263** — under the $0.05 M1 target and the $0.25 per-run cap. As
+expected for an arXiv-only, embedding-only M1 (no citation-based influence
+score, no snowballing), the selected set skewed recent and missed some
+foundational classics (e.g. the original RAG/REALM papers) that M2's
+Semantic Scholar enrichment and M3's ranking/quotas are meant to fix.
+
 ## Pending (deferred to their milestone)
 
 - **OpenAlex access requirements** (spec §5.2: "check OpenAlex's current

@@ -1,0 +1,76 @@
+"""End-to-end test of the M1 thin pipeline: expand -> retrieve (arXiv,
+mocked) -> rank -> extract -> synthesize, with a fully mocked OpenAI client.
+"""
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+from landscape.cache import DiskCache
+from landscape.llm import CostTracker, LLMClient
+from landscape.models import Paper
+from landscape.pipeline.expand import _QueryExpansion
+from landscape.pipeline.extract import _ExtractionFields
+from landscape.pipeline.run import run_pipeline
+from landscape.pipeline.synthesize import _ClusterLabel
+
+
+def fake_parse_response(parsed):
+    message = SimpleNamespace(parsed=parsed, refusal=None)
+    choice = SimpleNamespace(message=message)
+    usage = SimpleNamespace(prompt_tokens=40, completion_tokens=20)
+    return SimpleNamespace(choices=[choice], usage=usage)
+
+
+def make_paper(paper_id, title):
+    return Paper(
+        paper_id=paper_id,
+        title=title,
+        abstract=f"Abstract for {title}.",
+        url=f"https://arxiv.org/abs/{paper_id}",
+        year=2021,
+    )
+
+
+def test_run_pipeline_produces_a_landscape_with_themes_under_budget(tmp_path):
+    n_papers = 6
+    papers = [make_paper(f"arxiv:{i}", f"Paper {i}") for i in range(n_papers)]
+
+    arxiv_client = MagicMock()
+    arxiv_client.search.return_value = papers
+
+    openai_mock = MagicMock()
+
+    def parse_side_effect(*, model, messages, response_format):
+        if response_format is _QueryExpansion:
+            return fake_parse_response(_QueryExpansion(queries=["dense retrieval"]))
+        if response_format is _ExtractionFields:
+            return fake_parse_response(
+                _ExtractionFields(
+                    problem="p", method="m", results="Not stated in abstract", contribution="c"
+                )
+            )
+        if response_format is _ClusterLabel:
+            return fake_parse_response(
+                _ClusterLabel(name="Theme", description="desc", anchor_paper_ids=[])
+            )
+        raise AssertionError(f"unexpected response_format: {response_format}")
+
+    openai_mock.chat.completions.parse.side_effect = parse_side_effect
+    openai_mock.embeddings.create.side_effect = lambda model, input: SimpleNamespace(
+        data=[SimpleNamespace(embedding=[float(i), 1.0]) for i, _ in enumerate(input)],
+        usage=SimpleNamespace(prompt_tokens=10 * len(input)),
+    )
+
+    llm = LLMClient(client=openai_mock, cache=DiskCache(tmp_path), tracker=CostTracker())
+
+    landscape, papers_by_id, extractions, run = run_pipeline(
+        "RAG", llm=llm, arxiv_client=arxiv_client, top_n=n_papers
+    )
+
+    assert landscape.topic == "RAG"
+    assert len(papers_by_id) == n_papers
+    assert set(extractions) == set(papers_by_id)
+    assert landscape.themes
+    assert sum(len(t.paper_ids) for t in landscape.themes) == n_papers
+    assert run.cost_usd == llm.tracker.cost_usd
+    assert run.cost_usd < 0.05

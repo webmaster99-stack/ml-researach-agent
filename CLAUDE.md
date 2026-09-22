@@ -4,11 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-**M0 (setup) in progress.** `research-landscape-plan.md` is the authoritative spec — read it in full before doing any implementation work; it is more detailed than this summary and should be treated as the source of truth if the two ever disagree. `DECISIONS.md` records every "decide the simplest thing" call made so far, including exact model choices and prices — check it before assuming a detail not in this file or the spec.
+**M1 (thin end-to-end version) complete.** `research-landscape-plan.md` is the authoritative spec — read it in full before doing any implementation work; it is more detailed than this summary and should be treated as the source of truth if the two ever disagree. `DECISIONS.md` records every "decide the simplest thing" call made so far, including exact model choices and prices, and every M1 scope deferral — check it before assuming a detail not in this file or the spec.
 
 The spec explicitly tells the coding agent to build **milestone by milestone** (see its §9 table: M0 setup → M1 thin end-to-end → M2 retrieval → M3 ranking → M4 synthesis → M5 app/persistence → M6 portfolio polish → M7 stretch graph view). At the end of each milestone the project must run end-to-end with all tests passing, and Claude must stop and summarize what was built before continuing to the next milestone — don't chain multiple milestones together in one uninterrupted pass. Where the spec says "decide", pick the simplest option and record it in `DECISIONS.md`.
 
-Built so far (M0): `pyproject.toml`/`uv` scaffolding, `config.py` (settings, quotas, ranking weights, model prices), `cache.py` (disk cache for HTTP/LLM calls), `llm.py` (structured-output OpenAI wrapper with per-call cost tracking and a two-stage budget cap — refuse before a call that would start over cap, raise-after-caching if a call itself pushes over cap), a `click`-based `cli.py` stub (`run`/`eval` subcommands raise `NotImplementedError` until M1/M3), and CI. Still open from M0: `eval/gold/*.yaml` (gold-list papers matched to Semantic Scholar IDs). Not yet built: `db.py`, `models.py`, `embeddings.py`, `sources/*`, `pipeline/*`, the Streamlit app — those land in M1+.
+Built so far (M0): `pyproject.toml`/`uv` scaffolding, `config.py` (settings, quotas, ranking weights, model prices), `cache.py` (disk cache for HTTP/LLM calls), `llm.py` (structured-output OpenAI wrapper with per-call cost tracking and a two-stage budget cap), CI, and `eval/gold/*.yaml`.
+
+Built in M1: `models.py` (all seven spec §6 schemas, plain Pydantic for now — see DECISIONS.md), `ratelimit.py`, `sources/arxiv.py` (arXiv-only search, disk-cached, rate-limited, retried), `prompts/*.md` + a loader, and the full thin pipeline — `pipeline/expand.py`, `pipeline/retrieve.py` (arXiv-only, dedupe, no enrichment/snowballing yet), `pipeline/rank.py` (embedding pre-filter to top 20 only, no LLM re-rank/quotas yet), `pipeline/extract.py`, `pipeline/synthesize.py` (clustering + LLM theme labels, no reading path/overview/edges/grounding-retry yet), `pipeline/run.py` (orchestrator), and `export.py` (Markdown renderer). `landscape run "<topic>"` is wired up in `cli.py` and writes to `./output/<slug>.md`; `--from-stage` raises `NotImplementedError` (persistence lands in M5). Live-verified against the real arXiv + OpenAI APIs: `landscape run "RAG"` costs $0.0263 (target < $0.05). Not yet built: `db.py`, Semantic Scholar/OpenAlex clients, LLM re-rank, reading path/overview/citation edges, the Streamlit app — those land in M2+.
 
 ## What this project is
 
@@ -17,9 +19,9 @@ A personal, single-user Streamlit app: given an ML topic (e.g. "RAG"), it produc
 ## Commands
 
 - `uv sync` — install/update the environment (dev group included by default).
-- `uv run pytest` — run the test suite. Tests must never call OpenAI or any live API; from M2 onward they run against recorded fixtures in `tests/fixtures/`. Until the pipeline exists, tests exercise `config.py`/`cache.py`/`llm.py` directly with a mocked OpenAI client.
+- `uv run pytest` — run the test suite. Tests must never call OpenAI or any live API; from M2 onward they run against recorded fixtures in `tests/fixtures/`. For now, pipeline tests use a mocked OpenAI client (`MagicMock`) and a mocked/`httpx.MockTransport`'d arXiv client, following the pattern in `tests/test_llm.py`.
 - `uv run ruff check .` / `uv run ruff format --check .` — lint/format check (CI runs both). `research-landscape-plan.md` is excluded from formatting (`tool.ruff.extend-exclude`) since it's the spec doc, not code.
-- `uv run landscape run "<topic>"` / `uv run landscape eval` — CLI entry points (`cli.py`); both currently raise `NotImplementedError` since the pipeline (M1) and eval harness (M3) don't exist yet. `--from-stage <stage>` will resume the pipeline from a single stage once M1 lands.
+- `uv run landscape run "<topic>"` — runs the M1 thin pipeline (arXiv-only, embedding-ranked top 20, extraction, simple clustering) and writes a Markdown landscape to `./output/<slug>.md`. `--from-stage <stage>` raises `NotImplementedError` until per-stage persistence lands in M5. `uv run landscape eval` still raises `NotImplementedError` until the eval harness lands in M3.
 - CI (`.github/workflows/ci.yml`): ruff check, ruff format check, then pytest, via `astral-sh/setup-uv`.
 
 ## Architecture (per the spec)
