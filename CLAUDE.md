@@ -1,0 +1,61 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project status
+
+**M0 (setup) in progress.** `research-landscape-plan.md` is the authoritative spec — read it in full before doing any implementation work; it is more detailed than this summary and should be treated as the source of truth if the two ever disagree. `DECISIONS.md` records every "decide the simplest thing" call made so far, including exact model choices and prices — check it before assuming a detail not in this file or the spec.
+
+The spec explicitly tells the coding agent to build **milestone by milestone** (see its §9 table: M0 setup → M1 thin end-to-end → M2 retrieval → M3 ranking → M4 synthesis → M5 app/persistence → M6 portfolio polish → M7 stretch graph view). At the end of each milestone the project must run end-to-end with all tests passing, and Claude must stop and summarize what was built before continuing to the next milestone — don't chain multiple milestones together in one uninterrupted pass. Where the spec says "decide", pick the simplest option and record it in `DECISIONS.md`.
+
+Built so far (M0): `pyproject.toml`/`uv` scaffolding, `config.py` (settings, quotas, ranking weights, model prices), `cache.py` (disk cache for HTTP/LLM calls), `llm.py` (structured-output OpenAI wrapper with per-call cost tracking and a two-stage budget cap — refuse before a call that would start over cap, raise-after-caching if a call itself pushes over cap), a `click`-based `cli.py` stub (`run`/`eval` subcommands raise `NotImplementedError` until M1/M3), and CI. Still open from M0: `eval/gold/*.yaml` (gold-list papers matched to Semantic Scholar IDs). Not yet built: `db.py`, `models.py`, `embeddings.py`, `sources/*`, `pipeline/*`, the Streamlit app — those land in M1+.
+
+## What this project is
+
+A personal, single-user Streamlit app: given an ML topic (e.g. "RAG"), it produces a **research landscape** — themes, an ordered reading path, per-paper cards (problem/method/results/contribution), and real citation relationships — instead of a flat paper list. The synthesis step is the product; retrieval/ranking/extraction exist to feed it good material.
+
+## Commands
+
+- `uv sync` — install/update the environment (dev group included by default).
+- `uv run pytest` — run the test suite. Tests must never call OpenAI or any live API; from M2 onward they run against recorded fixtures in `tests/fixtures/`. Until the pipeline exists, tests exercise `config.py`/`cache.py`/`llm.py` directly with a mocked OpenAI client.
+- `uv run ruff check .` / `uv run ruff format --check .` — lint/format check (CI runs both). `research-landscape-plan.md` is excluded from formatting (`tool.ruff.extend-exclude`) since it's the spec doc, not code.
+- `uv run landscape run "<topic>"` / `uv run landscape eval` — CLI entry points (`cli.py`); both currently raise `NotImplementedError` since the pipeline (M1) and eval harness (M3) don't exist yet. `--from-stage <stage>` will resume the pipeline from a single stage once M1 lands.
+- CI (`.github/workflows/ci.yml`): ruff check, ruff format check, then pytest, via `astral-sh/setup-uv`.
+
+## Architecture (per the spec)
+
+Fixed sequential pipeline, deliberately **no agent framework** (no LangChain/LangGraph) — plain, testable functions per stage:
+
+```
+topic → [1] expand → [2] retrieve → [3] rank → [4] extract → [5] synthesize → [6] persist → Streamlit UI
+```
+
+1. **expand** (`pipeline/expand.py`) — one LLM call, topic → 5–6 search queries.
+2. **retrieve** (`pipeline/retrieve.py`, `sources/{arxiv,semantic_scholar,openalex}.py`) — search all three sources, dedupe (arXiv ID → DOI → normalized title), enrich via Semantic Scholar/OpenAlex, snowball citations from top candidates, cap at 200 candidates.
+3. **rank** (`pipeline/rank.py`) — embedding pre-filter to ~60, LLM re-rank in batches of 10 (relevance/role/reason), weighted final score (`0.55·relevance + 0.30·influence + 0.15·recency`), quota-based selection to 20–40 papers.
+4. **extract** (`pipeline/extract.py`) — one LLM call per paper, structured output, abstract-only, `"Not stated in abstract"` for anything not stated — never invent numbers. Cached by `paper_id` and reused across topics/runs.
+5. **synthesize** (`pipeline/synthesize.py`) — cluster paper embeddings into 3–7 themes (LLM labels, doesn't invent structure), generate reading path (survey → foundational → per-theme tracks → recent advances) with a stronger model, citation edges from real Semantic Scholar data only (never LLM-generated), grounding check that every paper ID in LLM output exists in the selected set (regenerate once, then drop + warn).
+6. **persist** — SQLModel over SQLite (must also work with Postgres via `DATABASE_URL`) → Streamlit UI.
+
+### Cross-cutting principles (non-negotiable per spec §4)
+
+- Each pipeline stage saves its output to the DB so any stage can be re-run alone without re-paying for earlier stages.
+- Every external HTTP/LLM response is cached on disk, keyed by request — re-running the same topic must cost nothing.
+- Citation relationships come only from real citation data, never from the LLM.
+- All LLM output is validated against Pydantic schemas; on validation failure, retry once, then fail loudly.
+
+### Budget constraint
+
+Total OpenAI budget across dev + use is **$10** — protect it. Target < $0.10 per topic run, hard cap $0.25/run enforced in `llm.py` (`MAX_COST_PER_RUN_USD`), warn once cumulative spend passes $7. Use the cheapest mini/nano model for expand/rank/extract; a stronger model only for the reading-path synthesis call. Look up current OpenAI pricing before writing `config.py` and record model choices + prices in both `config.py` and `DECISIONS.md`.
+
+### Data model
+
+Core entities (spec §6): `Paper`, `RankedPaper`, `Extraction`, `Theme`, `ReadingStep`, `Landscape`, `Run` — `Paper`, `Landscape`, and `Run` are SQLModel tables; the rest are Pydantic schemas nested inside them. Canonical `paper_id` precedence: `arxiv:XXXX` > `doi:...` > `s2:...`.
+
+### Evaluation
+
+Gold lists of 8–10 must-include papers per test topic (RAG, LoRA/PEFT, diffusion models) live in `eval/gold/*.yaml`, matched to Semantic Scholar IDs at M0. `landscape eval` reports candidate-stage and selected-stage recall against gold (target ≥70% at selected stage), cost per run, and runtime. An on-demand `--grounding` flag spot-checks 10 random extractions per topic with a cheap LLM judge.
+
+## Out of scope for v1
+
+Full-text PDF parsing, multi-user accounts, a narrowing dialog for broad topics, non-OpenAI LLM providers, deployment to Vercel (Streamlit isn't supported there).

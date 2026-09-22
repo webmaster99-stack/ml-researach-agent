@@ -1,0 +1,45 @@
+[project]
+name = "landscape"
+version = "0.1.0"
+description = "Given an ML topic, builds a research landscape: themes, a reading path, paper cards, and citation relationships."
+readme = "README.md"
+authors = [
+    { name = "Ilian Hadzhidimitrov", email = "ilian_hadzhidimitrov99@abv.bg" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.28",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "openai>=1.54",
+    "sqlmodel>=0.0.22",
+    "numpy>=2.1",
+    "scikit-learn>=1.5",
+    "streamlit>=1.39",
+    "pyyaml>=6.0",
+    "click>=8.1",
+]
+
+[project.scripts]
+landscape = "landscape.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.7",
+]
+
+[build-system]
+requires = ["uv_build>=0.9.11,<0.10.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["research-landscape-plan.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

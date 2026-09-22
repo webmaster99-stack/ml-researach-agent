@@ -1,0 +1,59 @@
+# Gold list for "diffusion models" (spec §10): must-include papers used by
+# `landscape eval` to report recall at the candidate and selected stages.
+#
+# paper_id uses the canonical scheme from spec §6 (arxiv > doi > s2); it's
+# what retrieve.py will assign to the same paper when it's actually fetched.
+# s2_paper_id is kept for provenance/debugging (looked up 2026-09-21 via the
+# Semantic Scholar API, authenticated).
+
+- title: Deep Unsupervised Learning using Nonequilibrium Thermodynamics
+  year: 2015
+  paper_id: "arxiv:1503.03585"
+  s2_paper_id: "s2:2dcef55a07f8607a819c21fe84131ea269cc2e3c"
+
+- title: Generative Modeling by Estimating Gradients of the Data Distribution
+  year: 2019
+  paper_id: "arxiv:1907.05600"
+  s2_paper_id: "s2:965359b3008ab50dd04e171551220ec0e7f83aba"
+
+- title: Denoising Diffusion Probabilistic Models
+  year: 2020
+  paper_id: "arxiv:2006.11239"
+  s2_paper_id: "s2:5c126ae3421f05768d8edd97ecd44b1364e2c99a"
+
+- title: Denoising Diffusion Implicit Models
+  year: 2020
+  paper_id: "arxiv:2010.02502"
+  s2_paper_id: "s2:014576b866078524286802b1d0e18628520aa886"
+
+- title: Score-Based Generative Modeling through Stochastic Differential Equations
+  year: 2020
+  paper_id: "arxiv:2011.13456"
+  s2_paper_id: "s2:633e2fbfc0b21e959a244100937c5853afca4853"
+
+- title: Improved Denoising Diffusion Probabilistic Models
+  year: 2021
+  paper_id: "arxiv:2102.09672"
+  s2_paper_id: "s2:de18baa4964804cf471d85a5a090498242d2e79f"
+
+- title: Diffusion Models Beat GANs on Image Synthesis
+  year: 2021
+  paper_id: "arxiv:2105.05233"
+  s2_paper_id: "s2:64ea8f180d0682e6c18d1eb688afdb2027c02794"
+
+- title: Classifier-Free Diffusion Guidance
+  year: 2022
+  paper_id: "arxiv:2207.12598"
+  s2_paper_id: "s2:af9f365ed86614c800f082bd8eb14be76072ad16"
+
+- title: High-Resolution Image Synthesis with Latent Diffusion Models
+  year: 2021
+  paper_id: "arxiv:2112.10752"
+  s2_paper_id: "s2:f58acfeb022ba15282ec5fc047c98010311fa9da"
+  doi: "10.1109/CVPR52688.2022.01042"
+
+- title: Scalable Diffusion Models with Transformers
+  year: 2022
+  paper_id: "arxiv:2212.09748"
+  s2_paper_id: "s2:736973165f98105fec3729b7db414ae4d80fcbeb"
+  doi: "10.1109/ICCV51070.2023.00387"

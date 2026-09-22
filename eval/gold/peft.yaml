@@ -1,0 +1,55 @@
+# Gold list for "PEFT / LoRA" (spec §10): must-include papers used by
+# `landscape eval` to report recall at the candidate and selected stages.
+#
+# paper_id uses the canonical scheme from spec §6 (arxiv > doi > s2); it's
+# what retrieve.py will assign to the same paper when it's actually fetched.
+# s2_paper_id is kept for provenance/debugging (looked up 2026-09-21 via the
+# Semantic Scholar API, authenticated).
+
+- title: "LoRA: Low-Rank Adaptation of Large Language Models"
+  year: 2021
+  paper_id: "arxiv:2106.09685"
+  s2_paper_id: "s2:a8ca46b171467ceb2d7652fbfb67fe701ad86092"
+
+- title: Parameter-Efficient Transfer Learning for NLP
+  year: 2019
+  paper_id: "arxiv:1902.00751"
+  s2_paper_id: "s2:29ddc1f43f28af7c846515e32cc167bc66886d0c"
+
+- title: "Prefix-Tuning: Optimizing Continuous Prompts for Generation"
+  year: 2021
+  paper_id: "arxiv:2101.00190"
+  s2_paper_id: "s2:53d8b356551a2361020a948f64454a6d599af69f"
+  doi: "10.18653/v1/2021.acl-long.353"
+
+- title: The Power of Scale for Parameter-Efficient Prompt Tuning
+  year: 2021
+  paper_id: "arxiv:2104.08691"
+  s2_paper_id: "s2:ffdbd7f0b03b85747b001b4734d5ee31b5229aa4"
+  doi: "10.18653/v1/2021.emnlp-main.243"
+
+- title: Intrinsic Dimensionality Explains the Effectiveness of Language Model Fine-Tuning
+  year: 2020
+  paper_id: "arxiv:2012.13255"
+  s2_paper_id: "s2:e54ffc76d805c48660bb0fd20019ca82ac94ba0d"
+  doi: "10.18653/v1/2021.acl-long.568"
+
+- title: "QLoRA: Efficient Finetuning of Quantized LLMs"
+  year: 2023
+  paper_id: "arxiv:2305.14314"
+  s2_paper_id: "s2:32ac52069e562d4f900afee70bdca63f53461481"
+
+- title: Few-Shot Parameter-Efficient Fine-Tuning is Better and Cheaper than In-Context Learning
+  year: 2022
+  paper_id: "arxiv:2205.05638"
+  s2_paper_id: "s2:7cdaa08890895e1ad92afb5fad429690ad7b1dac"
+
+- title: "AdaLoRA: Adaptive Budget Allocation for Parameter-Efficient Fine-Tuning"
+  year: 2023
+  paper_id: "arxiv:2303.10512"
+  s2_paper_id: "s2:b612fc6af23cccf2133c2ea40597453ab40dc2c3"
+
+- title: "DoRA: Weight-Decomposed Low-Rank Adaptation"
+  year: 2024
+  paper_id: "arxiv:2402.09353"
+  s2_paper_id: "s2:da053e2a4ba1b244940c8f2cad5dcdf0d730f85f"

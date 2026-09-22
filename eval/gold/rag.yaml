@@ -1,0 +1,62 @@
+# Gold list for "RAG" (spec §10): must-include papers used by `landscape eval`
+# to report recall at the candidate and selected stages.
+#
+# paper_id uses the canonical scheme from spec §6 (arxiv > doi > s2); it's
+# what retrieve.py will assign to the same paper when it's actually fetched.
+# s2_paper_id is kept for provenance/debugging (looked up 2026-09-21 via the
+# Semantic Scholar API, authenticated).
+
+- title: Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks
+  year: 2020
+  paper_id: "arxiv:2005.11401"
+  s2_paper_id: "s2:659bf9ce7175e1ec266ff54359e2bd76e0b7ff31"
+
+- title: Dense Passage Retrieval for Open-Domain Question Answering
+  year: 2020
+  paper_id: "arxiv:2004.04906"
+  s2_paper_id: "s2:b26f2037f769d5ffc5f7bdcec2de8da28ec14bee"
+  doi: "10.18653/v1/2020.emnlp-main.550"
+
+- title: "REALM: Retrieval-Augmented Language Model Pre-Training"
+  year: 2020
+  paper_id: "arxiv:2002.08909"
+  s2_paper_id: "s2:832fff14d2ed50eb7969c4c4b976c35776548f56"
+
+- title: Leveraging Passage Retrieval with Generative Models for Open Domain Question Answering
+  year: 2020
+  paper_id: "arxiv:2007.01282"
+  s2_paper_id: "s2:ea8c46e193d5121e440daf96edfd15a47151c293"
+  doi: "10.18653/v1/2021.eacl-main.74"
+
+- title: Improving language models by retrieving from trillions of tokens
+  year: 2021
+  paper_id: "arxiv:2112.04426"
+  s2_paper_id: "s2:002c256d30d6be4b23d365a8de8ae0e67e4c9641"
+
+- title: "Atlas: Few-shot Learning with Retrieval Augmented Language Models"
+  year: 2022
+  paper_id: "arxiv:2208.03299"
+  s2_paper_id: "s2:916be31cbf847faa65cad0549e153f0c25b9f424"
+  # S2's own title for this arXiv ID omits the "Atlas:" prefix; same paper.
+
+- title: "ColBERT: Efficient and Effective Passage Search via Contextualized Late Interaction over BERT"
+  year: 2020
+  paper_id: "arxiv:2004.12832"
+  s2_paper_id: "s2:60b8ad6177230ad5402af409a6edb5af441baeb4"
+  doi: "10.1145/3397271.3401075"
+
+- title: Precise Zero-Shot Dense Retrieval without Relevance Labels
+  year: 2022
+  paper_id: "arxiv:2212.10496"
+  s2_paper_id: "s2:5c32c653735b43a0a8923ca65ac191bd4bf15311"
+  doi: "10.18653/v1/2023.acl-long.99"
+
+- title: "Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection"
+  year: 2023
+  paper_id: "arxiv:2310.11511"
+  s2_paper_id: "s2:ddbd8fe782ac98e9c64dd98710687a962195dd9b"
+
+- title: "Retrieval-Augmented Generation for Large Language Models: A Survey"
+  year: 2023
+  paper_id: "arxiv:2312.10997"
+  s2_paper_id: "s2:46f9f7b8f88f72e12cbdb21e3311f995eb6e65c5"
