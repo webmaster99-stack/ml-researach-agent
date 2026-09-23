@@ -65,7 +65,11 @@ def test_search_parses_entries_and_drops_missing_abstract(tmp_path):
     assert papers[0].year == 2020
     assert papers[0].url == "https://arxiv.org/abs/2005.11401"
     assert papers[0].sources == ["arxiv"]
-    assert len(calls) == 1
+    # one broad `all:` search plus one `ti:"..."` title-phrase search, merged/deduped
+    assert len(calls) == 2
+    search_queries = [dict(c.url.params)["search_query"] for c in calls]
+    assert "all:retrieval augmented generation" in search_queries
+    assert 'ti:"retrieval augmented generation"' in search_queries
 
 
 def test_search_second_call_is_served_from_cache(tmp_path):
@@ -81,7 +85,7 @@ def test_search_second_call_is_served_from_cache(tmp_path):
     second = client.search("RAG", max_results=10)
 
     assert first == second
-    assert len(calls) == 1
+    assert len(calls) == 2  # both HTTP calls happen on the first search() only
 
 
 def test_search_retries_transient_failure(tmp_path):
@@ -99,4 +103,5 @@ def test_search_retries_transient_failure(tmp_path):
         papers = client.search("RAG", max_results=10)
 
     assert len(papers) == 2
-    assert len(calls) == 2
+    # 1st fetch: fails once then retries successfully (2 calls); 2nd fetch succeeds (1 call)
+    assert len(calls) == 3

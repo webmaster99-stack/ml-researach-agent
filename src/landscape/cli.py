@@ -1,12 +1,14 @@
-"""Command-line entry point. `landscape eval` lands in M3."""
+"""Command-line entry point."""
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import click
 
 from landscape.export import default_output_path, render_markdown
+from landscape.llm import LLMClient
 from landscape.pipeline.run import run_pipeline
 
 
@@ -44,7 +46,26 @@ def run(topic: str, from_stage: str | None, output: str | None) -> None:
 @click.option("--grounding", is_flag=True, help="Also run the grounding spot-check.")
 def eval(grounding: bool) -> None:
     """Report gold-list recall, cost and runtime for the fixed eval topics."""
-    raise NotImplementedError("landscape eval: lands in M3 (see research-landscape-plan.md)")
+    if grounding:
+        raise NotImplementedError(
+            "--grounding needs extraction data over the selected papers, which pairs "
+            "naturally with M4's full grounding-check work — see DECISIONS.md."
+        )
+
+    # eval/ lives at the repo root, alongside src/, not inside the installed
+    # `landscape` package — add the repo root to sys.path to import it.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+    from eval.run_eval import report_eval
+
+    llm = LLMClient()
+    results = report_eval(llm)
+    for topic_key, r in results.items():
+        click.echo(
+            f"{topic_key}: candidate {r['candidate_recall']:.0%} ({r['n_candidates']} "
+            f"candidates) · selected {r['selected_recall']:.0%} ({r['n_selected']} selected, "
+            f"{r['n_gold']} gold) · ${r['cost_usd']:.4f} · {r['runtime_s']:.1f}s"
+        )
+    click.echo(f"total cost: ${llm.tracker.cost_usd:.4f}")
 
 
 if __name__ == "__main__":

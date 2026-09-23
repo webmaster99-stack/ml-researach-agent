@@ -1,5 +1,5 @@
-"""End-to-end test of the M1 thin pipeline: expand -> retrieve (arXiv,
-mocked) -> rank -> extract -> synthesize, with a fully mocked OpenAI client.
+"""End-to-end test of the pipeline: expand -> retrieve (arXiv, mocked) ->
+rank -> extract -> synthesize, with a fully mocked OpenAI client.
 """
 
 from types import SimpleNamespace
@@ -10,6 +10,7 @@ from landscape.llm import CostTracker, LLMClient
 from landscape.models import Paper
 from landscape.pipeline.expand import _QueryExpansion
 from landscape.pipeline.extract import _ExtractionFields
+from landscape.pipeline.rank import _RerankBatch, _RerankItem
 from landscape.pipeline.run import run_pipeline
 from landscape.pipeline.synthesize import _ClusterLabel
 
@@ -48,6 +49,17 @@ def test_run_pipeline_produces_a_landscape_with_themes_under_budget(tmp_path):
     def parse_side_effect(*, model, messages, response_format):
         if response_format is _QueryExpansion:
             return fake_parse_response(_QueryExpansion(queries=["dense retrieval"]))
+        if response_format is _RerankBatch:
+            return fake_parse_response(
+                _RerankBatch(
+                    papers=[
+                        _RerankItem(
+                            paper_id=p.paper_id, relevance=8.0, role="core_method", reason="ok"
+                        )
+                        for p in papers
+                    ]
+                )
+            )
         if response_format is _ExtractionFields:
             return fake_parse_response(
                 _ExtractionFields(
@@ -74,7 +86,6 @@ def test_run_pipeline_produces_a_landscape_with_themes_under_budget(tmp_path):
         arxiv_client=arxiv_client,
         s2_client=s2_client,
         openalex_client=openalex_client,
-        top_n=n_papers,
     )
 
     assert landscape.topic == "RAG"

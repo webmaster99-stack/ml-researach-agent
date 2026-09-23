@@ -20,6 +20,7 @@ import logging
 import math
 import re
 from collections import Counter
+from itertools import zip_longest
 
 import httpx
 import numpy as np
@@ -122,18 +123,34 @@ def _safe_search(
         return []
 
 
+def _round_robin(result_lists: list[list[Paper]]) -> list[Paper]:
+    """Interleave several result lists instead of concatenating them, so a
+    later, more specific query's hits (e.g. a distinctive method name) aren't
+    buried past `max_candidate_pool`'s truncation point by an earlier,
+    broader query's much larger raw hit count. Diagnosed live: two generic
+    queries alone produced 600+ raw candidates, pushing a dedicated "REALM"
+    query's own hit for the actual REALM paper down to position 455 — well
+    past the 200 cap, even though the paper was the #1 result for its own
+    query — see DECISIONS.md.
+    """
+    merged: list[Paper] = []
+    for round_ in zip_longest(*result_lists):
+        merged.extend(paper for paper in round_ if paper is not None)
+    return merged
+
+
 def _search_all_sources(
     queries: list[str],
     arxiv_client: ArxivClient,
     s2_client: SemanticScholarClient,
     openalex_client: OpenAlexClient,
 ) -> list[Paper]:
-    results: list[Paper] = []
+    result_lists = []
     for query in queries:
-        results.extend(arxiv_client.search(query))
-        results.extend(_safe_search(s2_client, query, "semantic_scholar"))
-        results.extend(_safe_search(openalex_client, query, "openalex"))
-    return results
+        result_lists.append(arxiv_client.search(query))
+        result_lists.append(_safe_search(s2_client, query, "semantic_scholar"))
+        result_lists.append(_safe_search(openalex_client, query, "openalex"))
+    return _round_robin(result_lists)
 
 
 def enrich_with_semantic_scholar(

@@ -1,14 +1,15 @@
 """Gold-list recall reporting (spec §10).
 
-M2 only needs candidate-stage recall — the M2 acceptance criterion in
-research-landscape-plan.md §9. Selected-stage recall needs M3's ranking and
-quotas, and lands with the full `landscape eval` CLI command then (see
-DECISIONS.md); this module is run directly (`uv run python -m eval.run_eval`)
-in the meantime.
+Runs expand -> retrieve -> rank (not extract/synthesize — recall only needs
+paper ids, and skipping the later stages keeps eval cheap, see DECISIONS.md)
+for each of the 3 fixed eval topics, and reports candidate-stage recall,
+selected-stage recall, cost and runtime. `landscape eval` (cli.py) wraps
+`report_eval` below.
 """
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import yaml
@@ -16,6 +17,7 @@ import yaml
 from landscape.llm import LLMClient
 from landscape.models import Paper
 from landscape.pipeline.expand import expand_queries
+from landscape.pipeline.rank import rank_papers
 from landscape.pipeline.retrieve import retrieve_candidates
 from landscape.sources.arxiv import ArxivClient
 from landscape.sources.openalex import OpenAlexClient
@@ -41,35 +43,49 @@ def candidate_recall(gold_ids: set[str], candidate_ids: set[str]) -> float:
     return len(gold_ids & candidate_ids) / len(gold_ids)
 
 
-def report_candidate_recall(llm: LLMClient) -> dict[str, tuple[float, list[Paper]]]:
-    """Run expand + retrieve for each of the 3 fixed eval topics and return
-    each topic's candidate-stage recall and candidate pool."""
+def report_eval(llm: LLMClient) -> dict[str, dict]:
+    """Run expand + retrieve + rank for each of the 3 fixed eval topics and
+    return, per topic: candidate-stage recall, selected-stage recall, pool
+    sizes, cost and runtime (spec §10)."""
     arxiv_client = ArxivClient()
     s2_client = SemanticScholarClient()
     openalex_client = OpenAlexClient()
 
-    results: dict[str, tuple[float, list[Paper]]] = {}
+    results: dict[str, dict] = {}
     for topic_key, topic in TOPICS.items():
         gold_ids = {entry["paper_id"] for entry in load_gold(topic_key)}
+        started = time.perf_counter()
+        cost_before = llm.tracker.cost_usd
 
         queries = expand_queries(topic, llm)
-        candidates = retrieve_candidates(
+        candidates: list[Paper] = retrieve_candidates(
             topic, queries, arxiv_client, s2_client, openalex_client, llm
         )
         candidate_ids = {p.paper_id for p in candidates}
 
-        results[topic_key] = (candidate_recall(gold_ids, candidate_ids), candidates)
+        ranked, _embeddings = rank_papers(topic, queries, candidates, llm)
+        selected_ids = {rp.paper_id for rp in ranked}
+
+        results[topic_key] = {
+            "candidate_recall": candidate_recall(gold_ids, candidate_ids),
+            "selected_recall": candidate_recall(gold_ids, selected_ids),
+            "n_candidates": len(candidates),
+            "n_selected": len(selected_ids),
+            "n_gold": len(gold_ids),
+            "cost_usd": llm.tracker.cost_usd - cost_before,
+            "runtime_s": time.perf_counter() - started,
+        }
     return results
 
 
 def main() -> None:
     llm = LLMClient()
-    results = report_candidate_recall(llm)
-    for topic_key, (recall, candidates) in results.items():
-        n_gold = len(load_gold(topic_key))
+    results = report_eval(llm)
+    for topic_key, r in results.items():
         print(
-            f"{topic_key}: {recall:.0%} candidate-stage recall "
-            f"({len(candidates)} candidates, {n_gold} gold papers)"
+            f"{topic_key}: candidate {r['candidate_recall']:.0%} ({r['n_candidates']} "
+            f"candidates) · selected {r['selected_recall']:.0%} ({r['n_selected']} selected, "
+            f"{r['n_gold']} gold) · ${r['cost_usd']:.4f} · {r['runtime_s']:.1f}s"
         )
     print(f"total cost: ${llm.tracker.cost_usd:.4f}")
 

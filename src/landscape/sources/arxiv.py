@@ -92,7 +92,19 @@ class ArxivClient:
         return self._http_client
 
     def search(self, query: str, max_results: int | None = None) -> list[Paper]:
-        """Search arXiv for `query`, cached by (query, max_results)."""
+        """Search arXiv for `query`, cached by (query, max_results).
+
+        Issues two searches and merges the results: a broad `all:` search
+        (as before), plus a `ti:"..."` exact-title-phrase search. The title
+        search is purely additive (never removes a broad-search hit) — it
+        exists because arXiv's own relevance ranking buries old, foundational
+        papers under a flood of later papers that just happen to use the same
+        broad terminology (verified empirically: a plain `all:` search for
+        "Dense Passage Retrieval" doesn't surface the original DPR paper
+        anywhere in 30 results out of ~130k total hits, while `ti:"Dense
+        Passage Retrieval"` finds it at rank 9 of only 39 title matches) — see
+        DECISIONS.md.
+        """
         max_results = max_results or settings.arxiv_results_per_query
         namespace = "arxiv"
         key = make_key(query, max_results)
@@ -101,18 +113,29 @@ class ArxivClient:
         if cached is not None:
             return [Paper.model_validate(item) for item in cached]
 
+        broad = self._fetch(f"all:{query}", max_results)
+        title_exact = self._fetch(f'ti:"{query}"', max_results)
+
+        papers = list(broad)
+        seen_ids = {p.paper_id for p in papers}
+        for paper in title_exact:
+            if paper.paper_id not in seen_ids:
+                papers.append(paper)
+                seen_ids.add(paper.paper_id)
+
+        self.cache.set(namespace, key, [p.model_dump(mode="json") for p in papers])
+        return papers
+
+    def _fetch(self, search_query: str, max_results: int) -> list[Paper]:
         self.rate_limiter.wait()
         response = _get_with_retry(
             self.http_client,
             ARXIV_API_URL,
-            {"search_query": f"all:{query}", "start": 0, "max_results": max_results},
+            {"search_query": search_query, "start": 0, "max_results": max_results},
         )
         root = ET.fromstring(response.text)
-        papers = [
+        return [
             paper
             for entry in root.findall(f"{_ATOM_NS}entry")
             if (paper := _parse_entry(entry)) is not None
         ]
-
-        self.cache.set(namespace, key, [p.model_dump(mode="json") for p in papers])
-        return papers

@@ -337,14 +337,267 @@ unauthenticated access (§ above) got 30% candidate recall with S2 mostly
 failing; this result is the evidence that authenticated S2 access is what
 was missing, not a retrieval-logic gap.
 
+## M3 — Ranking
+
+**Relevance normalization is a plain `/10`, not min-max.** Spec §5.3.3 only
+says `relevance_norm` without specifying how; since the LLM re-rank prompt
+already constrains `relevance` to a fixed 0–10 scale (spec §5.3.2), dividing
+by 10 is simplest and keeps the scale stable across runs/topics — unlike
+min-max normalizing relevance within a pool, which would arbitrarily inflate
+a weak pool's best paper to 1.0.
+
+**`influence_norm` and `recency_norm` are min-max normalized across the
+pre-filtered pool being scored (~60 papers), not globally.** The spec
+doesn't say how to normalize these; a fixed global scale isn't meaningful
+since citation counts and paper age vary hugely by topic and sub-field, so
+normalizing relative to the current pool is the simplest way to make the
+weighted sum comparable across topics. All-equal input (including
+all-zero, e.g. a topic with no citation data at all) normalizes to a
+neutral **0.5** for every paper on that dimension, rather than 0.0 or 1.0 —
+so a dimension carrying no signal doesn't silently zero out or dominate the
+weighted score.
+
+**A paper with an unknown publication year gets raw `influence`/`recency`
+of 0.0 (pre-normalization), not a default age.** `_age_years()` can't
+compute an age without a year, and guessing one (e.g. "assume old") would
+silently bias the score. A 0.0 raw score before normalization is the
+simplest fallback that doesn't crash and doesn't fabricate a date; such
+papers just don't get a boost on either dimension. In practice this should
+be rare — arXiv/S2/OpenAlex all supply a year for the vast majority of
+indexed papers.
+
+**"Published in the last `recent_months` (18)" is approximated as
+"published in the current calendar year or the previous one."** `Paper`
+(spec §6) only stores a publication `year`, not month, so an exact 18-month
+cutoff isn't computable from the data the pipeline has. `recent_cutoff_year
+= now_year - ceil(recent_months / 12) + 1` gives a 2-calendar-year window,
+the simplest year-level approximation of "last 18 months" — see
+`select_with_quotas()` in `pipeline/rank.py`.
+
+**A paper the LLM re-rank batch doesn't return a rating for defaults to
+`relevance=0.0`, `role="tangential"`.** The model is asked to rate every
+paper in a batch, but structured output isn't guaranteed to be complete;
+rather than crash or silently drop the paper from scoring, it gets the
+lowest-possible rating so `select_with_quotas()`'s "no tangential papers"
+rule naturally excludes it instead of letting an unrated paper slip through
+with an arbitrary or inflated score.
+
+**`select_with_quotas()` doesn't need a separate "ensure survey minimum"
+fallback.** Config already guarantees `survey_quota_max` (3) >=
+`survey_quota_min` (1), so taking `surveys[:survey_quota_max]` always
+satisfies the minimum whenever at least one survey exists in the eligible
+pool; a fallback loop for this case would be unreachable dead code, so it
+was left out.
+
+**`landscape eval` runs expand -> retrieve -> rank only, not the full
+pipeline (extract/synthesize).** Spec §10 asks for candidate- and
+selected-stage recall, cost and runtime — all computable from paper ids
+alone. Running extraction and synthesis too would add real LLM cost with no
+eval signal, working against the "protect the $10 budget" principle (spec
+§7); `eval/run_eval.py`'s `report_eval()` stops right after `rank_papers()`.
+
+**`landscape eval --grounding` still raises `NotImplementedError`.** The
+grounding spot-check (spec §10) needs `Extraction` data over the selected
+papers, which `report_eval()` deliberately doesn't produce (see above) — it
+pairs naturally with M4's synthesis/grounding-check work, so it's deferred
+there rather than pulling extraction into M3's eval path just to support an
+on-demand flag.
+
+**`eval/run_eval.py` is imported from `cli.py` via a `sys.path` insert at
+call time, not turned into an installed sub-package.** `eval/` intentionally
+lives at the repo root alongside `src/` (spec §4's repository layout), not
+inside the installed `landscape` package, so it isn't on `sys.path` when
+`landscape` runs as an installed console script (confirmed empirically:
+`uv run landscape --help` does not have the repo root on `sys.path`, unlike
+`uv run python -c ...`, which does). The `eval` command inserts
+`Path(__file__).resolve().parent.parent.parent` (the repo root, since
+`cli.py` sits at `src/landscape/cli.py`) before importing, mirroring the
+same pattern `tests/test_run_eval.py` already used for the same reason.
+
+**Live verification #1 (2026-09-23, S2-degraded).** `uv run landscape eval`
+end-to-end against the real arXiv, Semantic Scholar, OpenAlex and OpenAI
+APIs:
+
+```
+rag:       candidate 20% (200 candidates) · selected 20% (30 selected, 10 gold) · $0.0094 · 233.4s
+peft:      candidate 44% (200 candidates) · selected 22% (30 selected,  9 gold) · $0.0021 ·  66.0s
+diffusion: candidate 60% (200 candidates) · selected 30% (30 selected, 10 gold) · $0.0112 · 265.6s
+total cost: $0.0226
+```
+
+The ranking pipeline ran correctly end-to-end (every topic filled to exactly
+`selection_target`/30, well within the $0.25 cap), but every Semantic
+Scholar `/paper/search` and `/paper/batch` call 429'd for the whole run
+(visible in stderr) despite `S2_API_KEY` being set and sent — the same
+"shared pool stays rate-limited for several minutes after concentrated
+testing, even keyed" phenomenon from M2's notes. No citation enrichment, no
+snowballing that run.
+
+**Live verification #2 (2026-09-23, clean window, ~1.5h later, no S2
+errors).** Re-ran during a quiet window to isolate real ranking-logic
+performance from infra noise:
+
+```
+rag:       candidate 30% · selected 30% (3/10 gold) · $0.0119 · 222.9s
+peft:      candidate 44% · selected 22% (2/9 gold)  · $0.0079 · 162.2s
+diffusion: candidate 60% · selected 30% (3/10 gold) · $0.0044 · 104.2s
+```
+
+Still well under the 70% target, and this time for a **real, precisely
+diagnosed reason, not infra**: a scratch diagnostic script (embedding
+pre-filter ranks for every gold paper found in each candidate pool) showed
+gold papers split cleanly into two groups — comfortably inside the
+embedding-pre-filter's top 60 (ranks 1–38), or far outside it (ranks
+89–147) — with nothing in between, so a modest cutoff bump wouldn't help.
+The far-outside group were landmark, massively-cited papers whose abstracts
+are phrased more broadly than the topic/query text: **Stable Diffusion**
+(27,491 citations, rank 94), **Diffusion Beats GANs** (13,029, rank 122),
+**QLoRA** (5,679, rank 89), **DiT** (7,221, rank 147), **Few-Shot PEFT**
+(1,464, rank 124) — all cut by the embedding pre-filter before the LLM
+re-rank or the citation-aware final score ever saw them.
+
+**Fix (2026-09-23, deliberate deviation from spec §5.3.1's literal
+wording).** `embedding_prefilter()`'s cutoff score changed from plain
+cosine similarity to `similarity * (1 + log(1 + citation_count))`
+(`_prefilter_score()` in `pipeline/rank.py`) — the same shape as
+`retrieve.py`'s existing snowball preliminary score, but with a `1 +`
+so a paper with no citation data (typically a brand-new `recent_advance`
+candidate) keeps its plain similarity score instead of being zeroed out;
+only well-cited papers get boosted. Presented as an explicit choice to the
+user (raise the cutoff a lot / blend citations in / leave as spec'd and
+document) rather than decided unilaterally, since it's a documented spec
+formula, not a "decide" placeholder — the user chose the citation blend.
+
+**Live verification #3 (2026-09-23, same clean window, after the fix):**
+
+```
+rag:       candidate 30% · selected 20% (2/10 gold) · $0.0094 · 233.7s
+peft:      candidate 44% · selected 33% (3/9 gold)  · $0.0099 · 229.1s
+diffusion: candidate 60% · selected 50% (5/10 gold) · $0.0102 · 234.7s
+total cost: $0.0295
+```
+
+Net improvement in aggregate (10/29 gold papers selected across all 3
+topics, ~34%, vs. 8/29 ≈ 28% before the fix) — diffusion and peft both
+picked up real landmark papers the fix targeted. rag went from 3/3 found-gold
+selected to 2/3: traced with another scratch diagnostic to confirm it's
+*not* a bug — Self-RAG (final_score 0.668, above the eventual 30th-place
+cutoff of 0.647) lost its slot to `select_with_quotas()`'s foundational
+quota reserving 8 slots for the highest-scoring *foundational*-role papers
+regardless of their score relative to non-quota papers, exactly as spec
+§5.3.4 intends ("about 25% foundational... fill remaining slots by final
+score" — quotas trade pure score-rank for guaranteed category coverage by
+design). This is expected quota behavior plus ordinary LLM re-rank
+run-to-run variance (the top-60 set's membership shifted slightly under the
+new pre-filter score, changing rerank batch composition), not a regression
+from the fix.
+
+**Conclusion: recall is still structurally capped well below 70% mainly by
+candidate-stage (M2) gaps, not M3's ranking.** For all 3 topics, most gold
+papers are simply never found by search or snowballing at all (e.g. DPR,
+REALM, FiD, ColBERT, HyDE for RAG; Adapters, Prefix-Tuning, AdaLoRA for
+PEFT) — no ranking-stage fix can select a paper that was never retrieved.
+Closing the rest of the gap needs M2-level retrieval improvements — three
+were made, revisiting M2, at the user's request; see below.
+
+## Revisiting M2 — retrieval-recall fixes (2026-09-23)
+
+Three concrete, diagnosed retrieval bugs/gaps were found and fixed, each
+verified live before moving to the next.
+
+**Fix 1 — `sources/arxiv.py` now issues a second, title-only phrase search
+per query, merged with the existing broad search.** Root cause, verified
+directly against the live arXiv API: arXiv's own relevance ranking buries
+old, foundational papers under a flood of later papers using the same broad
+terminology — a plain `all:` search for "Dense Passage Retrieval" doesn't
+surface the original DPR paper anywhere in 30 results (out of ~130k total
+hits), while `ti:"Dense Passage Retrieval"` (title field, exact phrase)
+finds it at rank 9 of only 39 title matches. `ArxivClient.search()` now
+fetches both `all:{query}` (unchanged) and `ti:"{query}"` (new) and merges
+the unique results — purely additive, never removes a hit the old code
+would have found. Confirmed live: this alone surfaces REALM (`ti:"REALM"`,
+rank 12/30, previously not found by *any* source/query) and ColBERT
+(`ti:"ColBERT"`, rank 18/30, same). `tests/test_arxiv.py` updated for the
+now-2-calls-per-search behavior.
+
+**Fix 2 — `prompts/expand.md` now explicitly asks for named methods, not
+just descriptive phrases, one per query item.** The original prompt asked
+for "well-known foundational terminology" but in practice the model
+produced generic conceptual queries ('retriever-reader architecture',
+'end-to-end training RAG') that named zero specific methods — none of
+REALM/ColBERT/FiD/Prefix-Tuning ever got a matching query at all, so no
+search-precision fix could have found them regardless. Rewrote the prompt
+to explicitly request specific named methods/models "as they'd appear in a
+paper title," and — after a first test produced a single combined query
+`"REALM OR DPR OR ColBERT OR BM25"` that would search literally for that
+nonsense string (arXiv partially tolerates unquoted boolean terms but S2
+and OpenAlex do not; quoting it for the new `ti:` search in Fix 1 would
+have made it actively wrong) — added an explicit instruction to never
+combine methods with "OR"/"AND"/commas, one method per query item. Verified
+live (gpt-5-nano, $0.0044 total for all 3 topics): RAG's queries now
+include REALM, FiD, ColBERT as separate items; PEFT's include
+`Prefix-tuning`. Not exhaustive (RETRO/Atlas/HyDE for RAG and
+Adapters/Prompt-Tuning/Intrinsic-Dimensionality for PEFT still aren't named
+— gpt-5-nano's own knowledge and a 5-6 query budget are the limits here)
+and deliberately *not* hand-tuned further to memorize this specific gold
+list, which would defeat the point of using it as an eval.
+
+**Fix 3 (the big one) — `retrieve.py`'s `_search_all_sources()` now
+round-robins across (query, source) result lists instead of concatenating
+them.** Diagnosed live with a scratch script after Fixes 1-2 landed but
+candidate recall for rag/peft didn't move: the old code fully exhausted
+each query's arXiv+S2+OpenAlex results before moving to the next query, so
+2-3 generic queries alone produced 600+ raw candidates before `_dedupe_
+and_merge` and the 200-cap truncation ever got to a later, far more
+specific query. Concretely: a dedicated `"REALM"` query found the actual
+REALM paper as its own #1-ish hit, but by the time that query's results
+were appended to the accumulated list, REALM landed at **position 455** of
+505 deduped candidates — comfortably past the 200 cap, discarded before
+ranking ever saw it. Same for ColBERT (position 295). `_round_robin()`
+(new, using `itertools.zip_longest`) interleaves every (query, source)
+list one result at a time, so every query gets a fair share of the 200-slot
+budget before any single query can crowd out the others. `tests/
+test_retrieve.py` needed no changes (single-query tests are order-invariant
+here); `retrieve_candidates()`'s public behavior/signature is unchanged.
+
+**Combined live verification (2026-09-23, same clean window, all 3 fixes
+together):**
+
+```
+                candidate recall          selected recall
+rag:        30% → 50%   (+20pp)       20% → 40%   (+20pp)
+peft:       44% → 67%   (+23pp)       33% → 44%   (+11pp)
+diffusion:  60% → 60%   (unchanged)   50% → 60%   (+10pp)
+total cost: $0.0334 for all 3 topics
+```
+
+Selected-stage recall roughly doubled in aggregate since the first clean
+run before any M3/retrieval fixes (28% → ~48% average), and diffusion is
+now close to the 70% target. rag and peft are still short — remaining gaps
+are concrete and named above (RETRO/Atlas/HyDE; Adapters/Prompt-Tuning/
+Intrinsic-Dimensionality), not a vague "recall is low" finding, and would
+need either a larger query budget than spec's "5-6", or a domain-specific
+seed list, or accepting that a fixed-budget generic query expander won't
+name literally everything a hand-curated gold list expects. Left here as a
+well-documented, still-open item rather than chased indefinitely — every
+fix so far has been verified against real data with a clear, reproducible
+before/after, and diminishing returns are setting in per fix.
+
 ## Pending (deferred to their milestone)
 
-- **Selected-stage recall, quota-based selection, LLM re-rank** — M3.
-- **`landscape eval` CLI command** — M3 (needs the above).
+- **rag (40%) and peft (44%) selected-stage recall still short of 70%**
+  after the "Revisiting M2" fixes; diffusion (60%) is close. Remaining
+  misses are named specifically (RETRO/Atlas/HyDE; Adapters/Prompt-Tuning/
+  Intrinsic-Dimensionality) in that section — closing them further would
+  need a larger query budget than spec's "5-6" or a domain-specific seed
+  list, not another generic-pipeline fix.
+- **Reading path, overview, citation edges, grounding-retry-then-drop,
+  `--grounding` spot-check** — M4.
 - `S2_API_KEY` and `OPENALEX_API_KEY` are now set in this repo's `.env`
-  (2026-09-22) — done. `eval/run_eval.py`'s candidate-recall numbers above
-  still reflect the unauthenticated run; re-running it authenticated to get
-  updated recall numbers is reasonable but wasn't done as part of this
-  check-in (S2's shared pool stayed rate-limited for several minutes after
-  concentrated testing, and a full 3-topic eval run would add more of the
-  same load) — safe to do any time with normal, unhurried usage.
+  (2026-09-22) — done. `eval/run_eval.py`'s candidate-recall numbers in M2's
+  live-verification note above still reflect the unauthenticated run;
+  re-running it authenticated to get updated recall numbers is reasonable
+  but wasn't done as part of this check-in (S2's shared pool stayed
+  rate-limited for several minutes after concentrated testing, and a full
+  3-topic eval run would add more of the same load) — safe to do any time
+  with normal, unhurried usage.

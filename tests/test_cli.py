@@ -34,8 +34,31 @@ def test_run_with_from_stage_is_not_implemented_yet():
     assert isinstance(result.exception, NotImplementedError)
 
 
-def test_eval_is_not_implemented_yet():
-    result = CliRunner().invoke(main, ["eval"])
+def test_eval_reports_recall_cost_and_runtime():
+    fake_results = {
+        "rag": {
+            "candidate_recall": 0.9,
+            "selected_recall": 0.7,
+            "n_candidates": 150,
+            "n_selected": 28,
+            "n_gold": 10,
+            "cost_usd": 0.01,
+            "runtime_s": 12.3,
+        }
+    }
+
+    with patch("eval.run_eval.report_eval", return_value=fake_results) as mock_report_eval:
+        result = CliRunner().invoke(main, ["eval"])
+
+    assert result.exit_code == 0, result.output
+    mock_report_eval.assert_called_once()
+    assert "rag" in result.output
+    assert "70%" in result.output
+    assert "total cost" in result.output
+
+
+def test_eval_with_grounding_is_not_implemented_yet():
+    result = CliRunner().invoke(main, ["eval", "--grounding"])
 
     assert result.exit_code != 0
     assert isinstance(result.exception, NotImplementedError)
