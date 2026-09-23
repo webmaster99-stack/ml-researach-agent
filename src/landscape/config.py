@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     # --- credentials / connection ---
     openai_api_key: str = ""
     s2_api_key: str = ""
-    openalex_email: str = ""
+    openalex_api_key: str = ""
     database_url: str = "sqlite:///./landscape.db"
 
     # --- budget ---
@@ -47,6 +47,10 @@ class Settings(BaseSettings):
 
     # --- retrieval quotas (spec §5.2) ---
     arxiv_results_per_query: int = 30
+    s2_results_per_query: int = 30
+    openalex_results_per_query: int = 30
+    s2_batch_chunk_size: int = 500  # S2's documented max ids per /paper/batch call
+    s2_unauthenticated_batch_chunk_size: int = 100  # conservative; see DECISIONS.md
     snowball_top_n_candidates: int = 10
     snowball_min_shared_references: int = 3
     snowball_max_extra_papers: int = 30
@@ -79,6 +83,8 @@ class Settings(BaseSettings):
     # --- rate limits (spec §5.2) ---
     arxiv_min_seconds_between_requests: float = 3.0
     s2_unauthenticated_requests_per_second: float = 1.0
+    s2_authenticated_min_seconds_between_requests: float = 0.15
+    openalex_min_seconds_between_requests: float = 0.1
 
     prices: ModelPrices = Field(default_factory=ModelPrices)
 

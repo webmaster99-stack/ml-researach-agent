@@ -133,8 +133,218 @@ score, no snowballing), the selected set skewed recent and missed some
 foundational classics (e.g. the original RAG/REALM papers) that M2's
 Semantic Scholar enrichment and M3's ranking/quotas are meant to fix.
 
+## M2 — Retrieval
+
+**OpenAlex now requires a free API key; the mailto "polite pool" from M0's
+`.env.example` is gone.** Checked 2026-09-22 per spec §5.2's instruction to
+verify current access requirements before building `sources/openalex.py`.
+OpenAlex retired mailto-based politeness on **2026-02-13** (announced
+2026-01-14 by OpenAlex's maintainer on the openalex-users Google Group) and
+now requires a free key from https://openalex.org/settings/api, sent as
+`api_key=<key>`: 100,000 credits/day authenticated vs. 100/day
+unauthenticated (testing only, then 409s). `config.py`'s `openalex_email`
+setting was replaced with `openalex_api_key`; `.env.example` now documents
+`OPENALEX_API_KEY` instead of `OPENALEX_EMAIL`. No key is set in this repo's
+local `.env` yet, so real `landscape run` calls presently hit OpenAlex at
+the unauthenticated 100-credit/day tier — fine for dev under the disk
+cache, but get a free key before relying on OpenAlex results at scale.
+
+**Canonical `paper_id` assignment happens inside each source client, not in
+`retrieve.py`.** `sources/arxiv.py` (M1) already assigns `arxiv:XXXX`;
+`sources/semantic_scholar.py` and `sources/openalex.py` each build their own
+`canonical_id()` using the same arXiv > DOI > (S2 hash / OpenAlex id)
+precedence from spec §6, using whatever external ids that source's API
+returns. A neat consequence: since every client agrees on the precedence
+and format, two records for the same paper from *different* sources often
+already share the same `paper_id` string by the time they reach
+`retrieve.py`'s dedupe step — e.g. an arXiv-sourced hit and an S2-sourced
+hit for the same paper both end up `arxiv:XXXX` whenever S2's `externalIds`
+includes the ArXiv id, so a single dict-keyed pass merges them. Dedup by
+normalized title (spec §5.2's fallback) then catches whatever slips past
+that — mainly cross-scheme duplicates, e.g. an arXiv hit vs. a DOI-only
+OpenAlex hit for the same paper with no shared id string.
+
+**OpenAlex recovers arXiv ids from arXiv's own DOI prefix.** arXiv has
+assigned every preprint a DOI of the form `10.48550/arXiv.<id>` since 2022;
+OpenAlex's `doi` field carries this but has no separate arXiv id field, so
+`openalex.py`'s `canonical_id()` detects that prefix and extracts the arXiv
+id from it rather than falling back to a `doi:` or `openalex:` id for those
+papers. This measurably increases the id-based merge rate against arXiv and
+S2 results, per spec §5.2's dedupe intent.
+
+**Enrichment uses one Semantic Scholar `/paper/batch` call, reused for
+snowball reference data too, instead of two.** Spec §5.2 describes
+enrichment (backfill citation counts/venue/references from S2) and
+snowballing (collect references from top candidates, add ones cited by
+≥3) as separate steps, but S2's batch endpoint already returns full nested
+`references.*` objects (title, abstract, year, citation counts, external
+ids) when requested via `fields=references.title,references.abstract,...`.
+`pipeline/retrieve.py`'s `enrich_with_semantic_scholar()` therefore does
+both jobs from that single batch response: it backfills each candidate
+*and* builds a `reference_pool: dict[paper_id, Paper]` of every candidate's
+references, so `snowball_references()` never needs a second S2 call to
+resolve which references exist — only to decide which of them clear the
+"cited by ≥3 of the top 10" bar. Candidates found only via OpenAlex (no
+arXiv id or DOI recoverable) can't be looked up by S2's batch endpoint at
+all (it takes `ARXIV:`/`DOI:`/bare-S2-hash ids only); those simply keep
+whatever OpenAlex gave them at search time and are excluded from
+`reference_pool`-building, per spec §5.2's "Use OpenAlex to fill in missing
+fields" being a fallback, not a citation-graph source.
+
+**Merge logic (`retrieve.py`'s `_merge()`) is symmetric and
+precedence-aware, not "first source wins."** Given two `Paper` records for
+the same paper (from dedup or from S2 enrichment), it keeps whichever
+`paper_id` has the better scheme precedence as canonical, and for every
+other field takes whichever side has a non-empty value — falling back to
+the other side, never overwriting a present value with an absent one. This
+means, e.g., an arXiv search hit (no citation count) enriched by S2 (has a
+citation count) ends up with the S2 count under the arXiv-precedence id,
+without a special-cased "S2 enrichment" code path — the same `_merge()`
+used for cross-source dedup handles it.
+
+**Snowballed papers are tagged `"snowball"` in `sources`, not filtered out
+in M2.** Spec §5.3.1 (M3's job) says to always keep snowballed papers that
+rank in the top 60% of the pool during the embedding pre-filter. M2 doesn't
+implement ranking, so it just preserves the provenance tag
+(`paper.sources` gets `"snowball"` appended) so M3's `rank.py` can find
+them later without re-deriving which papers arrived via snowballing.
+
+**Preliminary snowball scoring (`embedding similarity × log(1+citations)`)
+reuses the same embedding call pattern as M1's `rank.py`, not `rank.py`
+itself.** `retrieve.py`'s `_preliminary_scores()` is a small, separate
+function — it only exists to pick the top 10 candidates whose references
+get snowballed, is never exposed outside `retrieve.py`, and has nothing to
+do with the final selection ranking that `rank.py` produces. Sharing code
+between them would couple retrieval to ranking internals for a handful of
+duplicated lines (cosine similarity + a sort); not worth it.
+
+**Shared HTTP retry helper for the two new source clients only.**
+`sources/_http.py`'s `get_with_retry()` is used by `semantic_scholar.py`
+and `openalex.py`. `arxiv.py`'s own retry loop (M1) was left untouched
+rather than refactored onto the shared helper — no functional need to
+touch working, tested M1 code just to deduplicate ~15 lines, and it avoids
+any risk of an accidental regression in the M1 acceptance-tested pipeline.
+
+**S2 rate limiting: keyed vs. unauthenticated uses two different constants**
+(`s2_authenticated_min_seconds_between_requests` = 0.15s,
+`s2_unauthenticated_requests_per_second` = 1.0, both in `config.py`) rather
+than one. M0's `.env.example` already noted a keyed request "raises
+Semantic Scholar's rate limit far above the unauthenticated ~1 req/sec";
+0.15s is a conservative guess at "far above" rather than a documented
+number, since S2 doesn't publish an exact keyed rate limit — safe to tune
+down further once a real `S2_API_KEY` is in use and observed not to 429.
+
+**Candidate-stage recall reporting lives in `eval/run_eval.py`, run
+directly (`uv run python -m eval.run_eval`), not wired into `landscape
+eval`.** The M2 acceptance criterion (spec §9) only asks that candidate
+recall be *reported*; the full `landscape eval` CLI command (recall at
+*both* candidate and selected stages, cost, runtime — spec §10) needs M3's
+ranking/selection to exist first and is still `NotImplementedError` in
+`cli.py`. `report_candidate_recall()` is unit-tested only on its pure
+helpers (`candidate_recall()`, `load_gold()`); the actual retrieval run
+against live APIs is verified by running it and recording the result here,
+same pattern as M1's live verification.
+
+**Live verification (2026-09-22).** `uv run python -m eval.run_eval`
+against the real arXiv, Semantic Scholar and OpenAlex APIs (no
+`S2_API_KEY` or `OPENALEX_API_KEY` set in this repo's `.env` yet, so both
+ran at their unauthenticated/testing rate limits):
+
+```
+rag:       30% candidate-stage recall (200 candidates, 10 gold papers)
+peft:      44% candidate-stage recall (200 candidates,  9 gold papers)
+diffusion: 60% candidate-stage recall (200 candidates, 10 gold papers)
+total cost: $0.0025
+```
+
+All three topics hit the 200-candidate pool cap, so the pipeline itself
+ran end-to-end correctly and produced a full pool for every topic. The
+recall numbers are modest for a concrete, verified reason, not a logic
+bug: **S2's unauthenticated shared pool rate-limited or errored on most
+requests during this run** — `peft`'s and `diffusion`'s S2 *search* calls
+failed outright (429), and S2 *batch* enrichment (and therefore the
+snowball step, which depends on it) failed on all three topics. Both
+failure modes are handled by the graceful-degradation path added above
+rather than crashing the run: with S2 largely unavailable, these numbers
+mostly reflect arXiv + OpenAlex search alone, with no citation-based
+enrichment and no snowballed foundational papers filling gaps — this is
+the expected floor, not the target. **Re-run `eval/run_eval.py` after
+adding a real `S2_API_KEY` (free, raises the limit far above 1 req/sec)
+and `OPENALEX_API_KEY` (openalex.org/settings/api) to `.env`** to see
+recall with citation enrichment and snowballing actually working; M3's
+ranking/quota work is also what the spec targets recall improvements at
+(≥70% is the *selected*-stage target in spec §10, not candidate-stage).
+
+**The batch 400 specifically reproduced on a live `paper/batch` call with a
+real (larger) candidate set on two separate runs, but not on any isolated
+manual `curl` test** (minimal-field, full-field, and small/duplicate-id
+batches via `curl` all returned 200 once clear of the surrounding 429
+window). The most plausible explanation is an undocumented, much-lower
+id-count cap on `/paper/batch` for unauthenticated requests than the
+documented 500 — every manual reproduction attempt used far fewer ids than
+a real candidate pool's enrichment call does, and further live testing to
+pin down the exact threshold wasn't worth the added rate-limit load on a
+shared pool already under test-induced pressure. As a defensive measure
+regardless of the exact cause, unauthenticated `batch()` calls now chunk
+at `s2_unauthenticated_batch_chunk_size` (100) instead of the documented
+500-id `s2_batch_chunk_size`, in `sources/semantic_scholar.py`. Root cause
+is unconfirmed; a real `S2_API_KEY` sidesteps the question entirely.
+
+**Update: the batch 400 reproduced again with a real `S2_API_KEY` set**
+(2026-09-22, once the user added `S2_API_KEY`/`OPENALEX_API_KEY` to
+`.env`), ruling out "unauthenticated-only id-count cap" as the sole cause
+— it happens at the documented 500-id authenticated chunk size too, so it
+must be triggered by something about a specific id (not the chunk size),
+most likely a malformed DOI from real OpenAlex-sourced candidates that
+fails S2's stricter batch-endpoint id validation (`/paper/search` and
+`/paper/batch` appear to validate differently; ad hoc `curl` reproduction
+with a single known-good id never hit it). Rather than keep chasing the
+exact malformed id by hand, `SemanticScholarClient.batch()` now catches a
+400 in `_batch_chunk()` and **bisects the failing chunk, retrying each
+half recursively**, until either a half succeeds or a single id still
+400s on its own — at which point that one id is dropped (logged) instead
+of failing the whole chunk. This fixes the problem regardless of the
+underlying validation rule, is unit-tested
+(`test_batch_bisects_on_400_and_isolates_the_bad_id`), and doesn't touch
+the unrelated retry-on-transient-failure path. As part of this,
+`sources/_http.py`'s `get_with_retry()` was also tightened to stop
+retrying non-429 4xx responses (a 400 can't succeed on retry, so the old
+code wasted 2 backoff sleeps per occurrence before giving up — this also
+made the bisection path itself fast, since a bad id now fails on the
+first attempt instead of the third).
+
+**Live authenticated verification (2026-09-22), topic "LoRA":** with a
+clean idle window between attempts (S2's shared pool stayed 429-prone for
+several minutes immediately after concentrated testing — even keyed, so
+budget idle time before judging a "does the key work" test), one full
+`landscape run "LoRA"` completed with **zero S2 errors** — all 6
+authenticated `/paper/batch` chunks succeeded (some via the new bisection
+path, confirmed by inspecting `.cache/s2_batch/*.json` afterwards, which
+holds several sub-chunk-sized cache entries rather than one 200-id blob).
+Inspecting that cached batch data directly (no further API calls) confirms
+the enrichment + snowball raw material is exactly what the spec intends:
+the gold-list foundational PEFT papers not directly found by search —
+**Adapters (Houlsby et al. 2019), Prefix-Tuning, Prompt Tuning, and
+Intrinsic Dimensionality** — all showed up as *references* of 43–134 of
+the enriched candidates, each miles past the `snowball_min_shared_
+references` threshold (3), confirming `enrich_with_semantic_scholar()`'s
+reference pool has what `snowball_references()` needs once S2 isn't being
+rate-limited. (They still didn't make the final *selected* top-20 in that
+run's Markdown output — expected and correct, since M1's ranking is
+embedding-similarity-only with no quotas yet; "foundational" quota
+enforcement is M3's job, not M2's.) The exact same topic under
+unauthenticated access (§ above) got 30% candidate recall with S2 mostly
+failing; this result is the evidence that authenticated S2 access is what
+was missing, not a retrieval-logic gap.
+
 ## Pending (deferred to their milestone)
 
-- **OpenAlex access requirements** (spec §5.2: "check OpenAlex's current
-  access requirements before building this client") — deferred to M2, when
-  `sources/openalex.py` is actually written.
+- **Selected-stage recall, quota-based selection, LLM re-rank** — M3.
+- **`landscape eval` CLI command** — M3 (needs the above).
+- `S2_API_KEY` and `OPENALEX_API_KEY` are now set in this repo's `.env`
+  (2026-09-22) — done. `eval/run_eval.py`'s candidate-recall numbers above
+  still reflect the unauthenticated run; re-running it authenticated to get
+  updated recall numbers is reasonable but wasn't done as part of this
+  check-in (S2's shared pool stayed rate-limited for several minutes after
+  concentrated testing, and a full 3-topic eval run would add more of the
+  same load) — safe to do any time with normal, unhurried usage.

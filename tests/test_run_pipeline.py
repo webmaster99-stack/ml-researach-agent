@@ -37,6 +37,11 @@ def test_run_pipeline_produces_a_landscape_with_themes_under_budget(tmp_path):
 
     arxiv_client = MagicMock()
     arxiv_client.search.return_value = papers
+    s2_client = MagicMock()
+    s2_client.search.return_value = []
+    s2_client.batch.side_effect = lambda ids: [{} for _ in ids]
+    openalex_client = MagicMock()
+    openalex_client.search.return_value = []
 
     openai_mock = MagicMock()
 
@@ -64,7 +69,12 @@ def test_run_pipeline_produces_a_landscape_with_themes_under_budget(tmp_path):
     llm = LLMClient(client=openai_mock, cache=DiskCache(tmp_path), tracker=CostTracker())
 
     landscape, papers_by_id, extractions, run = run_pipeline(
-        "RAG", llm=llm, arxiv_client=arxiv_client, top_n=n_papers
+        "RAG",
+        llm=llm,
+        arxiv_client=arxiv_client,
+        s2_client=s2_client,
+        openalex_client=openalex_client,
+        top_n=n_papers,
     )
 
     assert landscape.topic == "RAG"
