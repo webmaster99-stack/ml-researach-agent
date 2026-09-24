@@ -6,6 +6,7 @@ from landscape.config import settings
 from landscape.models import Paper
 from landscape.pipeline.retrieve import (
     enrich_with_semantic_scholar,
+    merge_papers,
     retrieve_candidates,
     snowball_references,
 )
@@ -214,3 +215,44 @@ def test_enrich_returns_unenriched_candidates_when_batch_fails():
 
     assert enriched == candidates
     assert reference_pool == {}
+
+
+# --- merge_papers ------------------------------------------------------------------
+
+
+def test_merge_papers_keeps_the_better_precedence_id_whichever_side_it_is_on():
+    doi_first = make_paper("doi:10.1/x", "Title", sources=["openalex"])
+    arxiv_second = make_paper("arxiv:1", "Title", sources=["arxiv"])
+
+    merged = merge_papers(doi_first, arxiv_second)
+
+    assert merged.paper_id == "arxiv:1"
+    assert merged.sources == ["arxiv", "openalex"]
+    assert merge_papers(arxiv_second, doi_first).paper_id == "arxiv:1"
+
+
+def test_merge_papers_fills_gaps_and_takes_the_larger_citation_count():
+    a = make_paper("arxiv:1", "Title", year=2020, citation_count=10, reference_ids=["arxiv:9"])
+    b = make_paper(
+        "arxiv:1",
+        "Title",
+        venue="NeurIPS",
+        citation_count=50,
+        influential_citation_count=5,
+        reference_ids=["arxiv:9", "arxiv:8"],
+    )
+
+    merged = merge_papers(a, b)
+
+    assert (merged.year, merged.venue) == (2020, "NeurIPS")
+    assert (merged.citation_count, merged.influential_citation_count) == (50, 5)
+    assert merged.reference_ids == ["arxiv:9", "arxiv:8"]
+
+
+def test_merge_papers_never_overwrites_a_known_count_with_a_missing_one():
+    known = make_paper("arxiv:1", "Title", citation_count=7)
+    unknown = make_paper("arxiv:1", "Title")
+
+    assert merge_papers(known, unknown).citation_count == 7
+    assert merge_papers(unknown, known).citation_count == 7
+    assert merge_papers(unknown, unknown).citation_count is None

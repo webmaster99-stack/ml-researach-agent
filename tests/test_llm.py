@@ -137,6 +137,49 @@ def test_complete_structured_raises_when_call_pushes_run_over_cap(tmp_path):
     assert cached == parsed
 
 
+def test_a_model_refusal_is_retried_once_then_raises_chained_to_the_refusal(tmp_path):
+    openai_mock = MagicMock()
+    openai_mock.chat.completions.parse.return_value = fake_parse_response(
+        None, refusal="I can't help with that"
+    )
+    client = make_client(tmp_path, openai_mock)
+
+    with pytest.raises(StructuredOutputError) as excinfo:
+        client.complete_structured(
+            tier="cheap", system="sys", user="topic: RAG", response_model=DummySchema
+        )
+
+    assert "can't help" in str(excinfo.value.__cause__)
+    assert openai_mock.chat.completions.parse.call_count == 2
+
+
+def test_embed_stops_before_calling_when_already_over_budget(tmp_path):
+    openai_mock = MagicMock()
+    client = make_client(tmp_path, openai_mock, max_cost_per_run_usd=0.01)
+    client.tracker.add(model="gpt-5-nano", tokens_in=1, tokens_out=1, cost_usd=0.02)
+
+    with pytest.raises(BudgetExceededError):
+        client.embed(["paper one"])
+
+    openai_mock.embeddings.create.assert_not_called()
+
+
+def test_embed_raises_when_the_call_pushes_the_run_over_the_cap_but_caches_the_result(tmp_path):
+    openai_mock = MagicMock()
+    openai_mock.embeddings.create.return_value = SimpleNamespace(
+        data=[SimpleNamespace(embedding=[0.1, 0.2])],
+        usage=SimpleNamespace(prompt_tokens=1_000_000_000),
+    )
+    client = make_client(tmp_path, openai_mock, max_cost_per_run_usd=0.01)
+
+    with pytest.raises(BudgetExceededError, match="cached"):
+        client.embed(["paper one"])
+
+    # The paid-for vectors were cached, so a later run doesn't pay again.
+    fresh = make_client(tmp_path, MagicMock(), max_cost_per_run_usd=0.01)
+    assert fresh.embed(["paper one"]) == [[0.1, 0.2]]
+
+
 def test_embed_calls_openai_and_caches(tmp_path):
     openai_mock = MagicMock()
     openai_mock.embeddings.create.return_value = SimpleNamespace(

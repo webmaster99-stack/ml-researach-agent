@@ -11,7 +11,7 @@ import pytest
 from sqlmodel import Session, select
 
 from landscape.cache import DiskCache
-from landscape.db import RunRow, Store
+from landscape.db import ExtractionRow, PaperRow, RunRow, Store
 from landscape.llm import CostTracker, LLMClient
 from landscape.models import Paper
 from landscape.pipeline.expand import _QueryExpansion
@@ -286,6 +286,52 @@ def test_from_stage_without_saved_earlier_output_fails_clearly(tmp_path, store):
 
     with pytest.raises(MissingStageError, match="No saved 'rank'"):
         env.run(tmp_path, store=store, from_stage="synthesize")
+
+
+def test_from_stage_rank_reloads_the_saved_candidates_instead_of_searching_again(
+    tmp_path, tmp_path_factory, store
+):
+    env = Env(make_papers(6))
+    first, *_ = env.run(tmp_path, store=store)
+    env.calls.clear()
+    env.arxiv_client.search.reset_mock()
+
+    events = []
+    second, papers, *_ = env.run(
+        tmp_path_factory.mktemp("cache2"), store=store, from_stage="rank", on_progress=events.append
+    )
+
+    env.arxiv_client.search.assert_not_called()
+    assert env.calls["_QueryExpansion"] == 0
+    assert [e.stage for e in events if e.status == "skipped"] == list(STAGES[:2])
+    assert (first.version, second.version) == (1, 2)
+    assert len(papers) == 6
+
+
+def test_from_stage_synthesize_fails_clearly_if_a_selected_paper_is_no_longer_saved(
+    tmp_path, tmp_path_factory, store
+):
+    env = Env(make_papers(4))
+    env.run(tmp_path, store=store)
+    with Session(store.engine) as session:
+        session.delete(session.get(PaperRow, "arxiv:0"))
+        session.commit()
+
+    with pytest.raises(MissingStageError, match="Saved papers missing.*arxiv:0"):
+        env.run(tmp_path_factory.mktemp("cache2"), store=store, from_stage="synthesize")
+
+
+def test_from_stage_synthesize_fails_clearly_if_a_selected_paper_has_no_saved_extraction(
+    tmp_path, tmp_path_factory, store
+):
+    env = Env(make_papers(4))
+    env.run(tmp_path, store=store)
+    with Session(store.engine) as session:
+        session.delete(session.get(ExtractionRow, "arxiv:1"))
+        session.commit()
+
+    with pytest.raises(MissingStageError, match="No saved extraction for 1 selected papers"):
+        env.run(tmp_path_factory.mktemp("cache2"), store=store, from_stage="synthesize")
 
 
 # --- refresh ---------------------------------------------------------------------------

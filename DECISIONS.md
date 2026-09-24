@@ -918,6 +918,78 @@ a timeout propagates without being cached or counted as cost. Applies to
 embeddings too (same client). The httpx clients for arXiv/S2/OpenAlex already
 had 30 s timeouts.
 
+## M6 - Portfolio polish
+
+**Coverage: measured first, then only the real gaps were filled.** Baseline
+was already 98% (167 tests), so M6 didn't add tests for their own sake. The
+uncovered lines in the pipeline/LLM/HTTP layers were each a real behaviour
+with no test, and are now covered: `--from-stage rank` reloading saved
+candidates instead of searching again; `MissingStageError` when a saved
+selected paper or its extraction has gone missing; a model *refusal* (as
+opposed to an unparsed response) being retried once and chained as the
+error's cause; the embedding call's budget checks (already over budget before
+the call, and pushed over by it, with the paid vectors still cached);
+`sources/_http.get_with_retry` directly (transport-error backoff, 429/5xx
+retried, other 4xx not retried, attempt limit; it had only been exercised
+indirectly through the S2 bisection test); `merge_papers` (precedence,
+gap-filling, max citation count, never overwriting a known count with a
+missing one); a zero-vector embedding not dividing by zero; `rank()` with no
+candidates and the `rank_papers()` wrapper; `_choose_k` (too few papers,
+natural cluster count, degenerate identical embeddings); and an empty reading
+path after grounding. Now 192 tests, 99%. What's still uncovered is small and
+deliberate to leave: `__init__` version line, the arXiv client's rarely-hit
+error branches, and a few defensive lines.
+
+**A coverage floor is enforced in CI (`fail_under = 95`), not just measured.**
+`pytest-cov` is a new dev dependency (`uv.lock` regenerated; CI uses
+`--locked`), and CI runs `pytest --cov`. 95% is deliberately below the actual
+99% so one untested branch doesn't fail the build, but an untested module
+would. The README's "coverage" claim is therefore checked on every push.
+
+**Fixed the M5-noted `tests/test_cli.py` order dependency** by adding
+`pythonpath = ["."]` to `[tool.pytest.ini_options]`: the `eval` tests patch
+`eval.run_eval.*`, and `eval/` lives at the repo root (spec section 4) rather
+than in the installed package, so it wasn't importable unless another test had
+already put the root on `sys.path`. `uv run pytest tests/test_cli.py` alone now
+passes (it failed with `No module named 'eval'`).
+
+**README screenshots, not a GIF.** Spec section 9 allows either. Three
+screenshots (`docs/img/`) were captured with Playwright driving the installed
+Edge against the app reading the already-saved RAG landscape (v1), so it cost
+nothing in API spend. Playwright was run via `uv run --with playwright` and
+is *not* a project dependency. They show a single, real saved landscape and
+will go stale if the UI changes; regenerate by hand when it does. The
+architecture diagram is Mermaid (renders on GitHub, no image to maintain).
+
+**README numbers are copied from the runs recorded above, not re-measured in
+M6** (no live API calls were made for this milestone): cost per topic from the
+M4 live runs, recall from the "Revisiting M2" combined verification, grounding
+from the 2026-09-24 spot-check. The M4 cost figures reused disk-cached
+retrieval/ranking, so the README states the cold-run cost as an *estimate*
+($0.06-0.08 = the M4 figures plus ~$0.01 per topic for expand+retrieve+rank,
+from the $0.0334 3-topic eval). The 70% recall target is reported as unmet.
+
+**Found while taking the screenshots: extraction over-applies "Not stated in
+abstract".** In the saved RAG landscape, 1 of 30 extractions
+(`arxiv:2502.11371`, "RAG vs. GraphRAG: A Systematic Evaluation") has problem,
+method, results and contribution all set to "Not stated in abstract" although
+the stored abstract is 1,751 characters and states its problem and evaluation
+clearly (`key_terms` and `prerequisites` were filled in fine). One paper of
+one saved topic, so the true rate is unknown. It is a `gpt-5-nano` overcorrection of the
+never-invent rule, and the grounding judge cannot detect it (an absent claim
+is trivially "supported"). Not fixed in M6 (out of scope, and changing
+`extract.md` invalidates the extraction cache). Cheap next step if it matters:
+count all-"Not stated" extractions across every saved paper and, if it recurs,
+add a retry or a prompt line that says the abstract is provided and fields
+should be filled from it.
+
+**Remote CI was not observed.** Locally the same three CI steps pass (ruff
+check, ruff format --check, `pytest --cov` with the floor), but the GitHub repo
+isn't publicly readable and `gh` isn't installed here, so whether the pushed
+workflow is green on GitHub is unverified until the M6 commit is pushed. The
+README CI badge points at that workflow and will only render for people who can
+see the repo.
+
 ## Pending (deferred to their milestone)
 
 - ~~Explicit OpenAI request timeout~~ — done, see "OpenAI request timeout" below.

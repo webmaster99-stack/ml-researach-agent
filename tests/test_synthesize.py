@@ -3,10 +3,15 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import numpy as np
+import pytest
+
 from landscape.cache import DiskCache
+from landscape.config import settings
 from landscape.llm import CostTracker, LLMClient
 from landscape.models import Extraction, Paper, RankedPaper, Theme
 from landscape.pipeline.synthesize import (
+    _choose_k,
     _ClusterLabel,
     _Overview,
     _ReadingPathResponse,
@@ -297,6 +302,18 @@ def test_build_reading_path_drops_invalid_ids_and_warns_after_second_failure(tmp
     assert "arxiv:999" in caplog.text
 
 
+def test_build_reading_path_is_empty_and_warns_when_no_step_survives_grounding(tmp_path, caplog):
+    papers, ranked, extractions, themes = _path_setup()
+    bad = _ReadingPathResponse(steps=[step("arxiv:998"), step("arxiv:999")])
+    llm, _openai_mock = make_llm_with(tmp_path, bad, bad)
+
+    with caplog.at_level(logging.WARNING, logger="landscape.pipeline.synthesize"):
+        path = build_reading_path("RAG", papers, ranked, extractions, themes, llm)
+
+    assert path == []
+    assert "empty" in caplog.text
+
+
 def test_build_reading_path_does_not_regenerate_when_every_id_is_valid(tmp_path):
     papers, ranked, extractions, themes = _path_setup()
     llm, openai_mock = make_llm_with(
@@ -395,3 +412,26 @@ def test_synthesize_landscape_assembles_all_parts(tmp_path):
     ]
     assert [s.paper_id for s in landscape.reading_path] == ["arxiv:1"]
     assert landscape.edges == [("arxiv:3", "arxiv:2")]
+
+
+# --- choosing the number of clusters ----------------------------------------
+
+
+def test_choose_k_is_one_when_there_are_too_few_papers_to_cluster():
+    assert _choose_k(2, np.array([[0.0, 0.0], [1.0, 1.0]])) == 1
+
+
+def test_choose_k_finds_the_natural_number_of_clusters():
+    rng = np.random.default_rng(0)
+    centers = np.array([[0.0, 0.0], [10.0, 0.0], [0.0, 10.0], [10.0, 10.0]])
+    matrix = np.vstack([c + rng.normal(scale=0.1, size=(6, 2)) for c in centers])
+
+    assert _choose_k(len(matrix), matrix) == 4
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_choose_k_falls_back_to_the_minimum_when_every_embedding_is_identical():
+    # KMeans can't split identical points, so no k has a silhouette score.
+    matrix = np.ones((8, 2))
+
+    assert _choose_k(len(matrix), matrix) == settings.min_theme_clusters

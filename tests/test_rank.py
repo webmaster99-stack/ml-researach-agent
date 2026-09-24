@@ -9,6 +9,7 @@ from landscape.pipeline.rank import (
     embedding_prefilter,
     llm_rerank,
     rank,
+    rank_papers,
     recent_cutoff_year,
     select_with_quotas,
 )
@@ -49,6 +50,19 @@ def test_embedding_prefilter_sorts_by_similarity_and_caps_top_n():
 
     assert [p.paper_id for p in kept] == ["arxiv:1", "arxiv:3"]
     assert set(embeddings) == {"arxiv:1", "arxiv:2", "arxiv:3"}
+
+
+def test_embedding_prefilter_scores_a_zero_vector_as_dissimilar_instead_of_dividing_by_zero():
+    papers = [make_paper("arxiv:1", "A"), make_paper("arxiv:2", "B")]
+    llm = MagicMock()
+    llm.embed.side_effect = [
+        [[1.0, 0.0]],
+        [[0.0, 0.0], [0.5, 0.5]],  # the first paper has an all-zero embedding
+    ]
+
+    kept, _embeddings = embedding_prefilter("topic", ["topic"], papers, llm, top_n=2)
+
+    assert [p.paper_id for p in kept] == ["arxiv:2", "arxiv:1"]
 
 
 def test_embedding_prefilter_returns_empty_for_no_candidates():
@@ -192,6 +206,29 @@ def test_rank_returns_every_scored_paper_alongside_the_selection():
     assert [rp.paper_id for rp in result.selected] == ["arxiv:1"]  # tangential dropped
     assert {rp.paper_id for rp in result.scored} == {"arxiv:1", "arxiv:2"}
     assert set(result.embeddings) == {"arxiv:1", "arxiv:2"}
+
+
+def test_rank_with_no_candidates_returns_an_empty_result_without_rating_anything():
+    llm = MagicMock()
+
+    result = rank("topic", ["topic"], [], llm)
+
+    assert (result.selected, result.embeddings, result.scored) == ([], {}, [])
+    llm.complete_structured.assert_not_called()
+
+
+def test_rank_papers_returns_the_selection_and_embeddings_without_known_ratings():
+    papers = [make_paper("arxiv:1", "A")]
+    llm = MagicMock()
+    llm.embed.side_effect = [[[1.0, 0.0]], [[1.0, 0.0]]]
+    llm.complete_structured.return_value = MagicMock(
+        papers=[_RerankItem(paper_id="arxiv:1", relevance=9.0, role="core_method", reason="ok")]
+    )
+
+    selected, embeddings = rank_papers("topic", ["topic"], papers, llm)
+
+    assert [rp.paper_id for rp in selected] == ["arxiv:1"]
+    assert embeddings == {"arxiv:1": [1.0, 0.0]}
 
 
 def test_recent_cutoff_year_covers_the_current_and_previous_calendar_year():

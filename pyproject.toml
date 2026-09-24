@@ -26,6 +26,7 @@ landscape = "landscape.cli:main"
 [dependency-groups]
 dev = [
     "pytest>=8.3",
+    "pytest-cov>=6.0",
     "ruff>=0.7",
 ]
 
@@ -43,3 +44,16 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# `eval/` lives at the repo root (spec §4), not in the installed package; tests
+# import it, so the root must be importable however the tests are invoked.
+pythonpath = ["."]
+
+[tool.coverage.run]
+source = ["landscape"]
+
+[tool.coverage.report]
+# CI fails below this. Actual coverage is ~98%; the floor is looser so a small
+# untested branch doesn't break the build, but a whole untested module would.
+fail_under = 95
+show_missing = true
+skip_covered = true
