@@ -8,6 +8,8 @@ from landscape.pipeline.rank import (
     compute_final_scores,
     embedding_prefilter,
     llm_rerank,
+    rank,
+    recent_cutoff_year,
     select_with_quotas,
 )
 
@@ -142,6 +144,58 @@ def test_llm_rerank_defaults_missing_paper_to_tangential():
 
     assert results["arxiv:1"].role == "tangential"
     assert results["arxiv:1"].relevance == 0.0
+
+
+def test_llm_rerank_reuses_known_ratings_and_only_sends_new_papers():
+    papers = [make_paper("arxiv:1", "A"), make_paper("arxiv:2", "B")]
+    known = {
+        "arxiv:1": _RerankItem(paper_id="arxiv:1", relevance=9.0, role="foundational", reason="old")
+    }
+    llm = MagicMock()
+    llm.complete_structured.return_value = MagicMock(
+        papers=[_RerankItem(paper_id="arxiv:2", relevance=4.0, role="core_method", reason="new")]
+    )
+
+    results = llm_rerank("topic", papers, llm, known=known)
+
+    assert list(results) == ["arxiv:1", "arxiv:2"]  # order of `papers`
+    assert results["arxiv:1"].reason == "old"
+    assert results["arxiv:2"].reason == "new"
+    sent = llm.complete_structured.call_args.kwargs["user"]
+    assert "arxiv:2" in sent
+    assert "arxiv:1" not in sent
+
+
+def test_llm_rerank_makes_no_llm_call_when_every_rating_is_known():
+    papers = [make_paper("arxiv:1", "A")]
+    known = {"arxiv:1": _RerankItem(paper_id="arxiv:1", relevance=9.0, role="survey", reason="r")}
+    llm = MagicMock()
+
+    llm_rerank("topic", papers, llm, known=known)
+
+    llm.complete_structured.assert_not_called()
+
+
+def test_rank_returns_every_scored_paper_alongside_the_selection():
+    papers = [make_paper("arxiv:1", "A"), make_paper("arxiv:2", "B")]
+    llm = MagicMock()
+    llm.embed.side_effect = [[[1.0, 0.0]], [[1.0, 0.0], [0.9, 0.1]]]
+    llm.complete_structured.return_value = MagicMock(
+        papers=[
+            _RerankItem(paper_id="arxiv:1", relevance=8.0, role="core_method", reason="ok"),
+            _RerankItem(paper_id="arxiv:2", relevance=1.0, role="tangential", reason="off"),
+        ]
+    )
+
+    result = rank("topic", ["topic"], papers, llm)
+
+    assert [rp.paper_id for rp in result.selected] == ["arxiv:1"]  # tangential dropped
+    assert {rp.paper_id for rp in result.scored} == {"arxiv:1", "arxiv:2"}
+    assert set(result.embeddings) == {"arxiv:1", "arxiv:2"}
+
+
+def test_recent_cutoff_year_covers_the_current_and_previous_calendar_year():
+    assert recent_cutoff_year(2026) == 2025
 
 
 # --- compute_final_scores --------------------------------------------------

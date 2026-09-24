@@ -152,3 +152,32 @@ def test_embed_calls_openai_and_caches(tmp_path):
     assert vectors_again == vectors
     assert client.tracker.cost_usd > 0
     openai_mock.embeddings.create.assert_called_once()
+
+
+def test_default_openai_client_has_an_explicit_timeout_and_retry_limit(monkeypatch):
+    created = {}
+    monkeypatch.setattr("landscape.llm.OpenAI", lambda **kwargs: created.update(kwargs) or "client")
+    monkeypatch.setattr("landscape.llm.settings.openai_timeout_seconds", 42.0)
+    monkeypatch.setattr("landscape.llm.settings.openai_max_retries", 1)
+
+    assert LLMClient().client == "client"
+
+    assert created["timeout"] == 42.0
+    assert created["max_retries"] == 1
+
+
+def test_a_request_timeout_propagates_and_is_not_cached_or_billed(tmp_path):
+    import httpx
+    from openai import APITimeoutError
+
+    openai_mock = MagicMock()
+    openai_mock.chat.completions.parse.side_effect = APITimeoutError(
+        request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+    )
+    client = make_client(tmp_path, openai_mock)
+
+    with pytest.raises(APITimeoutError):
+        client.complete_structured(tier="cheap", system="s", user="u", response_model=DummySchema)
+
+    assert client.tracker.cost_usd == 0.0
+    assert client.tracker.calls == []

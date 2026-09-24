@@ -1,10 +1,9 @@
 """Data schemas (spec §6).
 
 `Paper`, `Landscape` and `Run` are marked as SQLModel tables in the spec's
-starting point. That DB wiring (JSON columns for the list fields, engine
-setup in `db.py`) is deferred to M5 — see DECISIONS.md. Until then all seven
-are plain Pydantic models so the pipeline stages can produce and pass them
-around before persistence exists.
+starting point. They stay plain Pydantic models (SQLModel `table=True`
+classes skip validation); `db.py` has the matching table classes and converts
+to and from these — see DECISIONS.md.
 """
 
 from __future__ import annotations
@@ -75,6 +74,9 @@ class Landscape(BaseModel):
     themes: list[Theme] = []
     reading_path: list[ReadingStep] = []
     edges: list[tuple[str, str]] = []  # (citing, cited)
+    # The selected papers with their role/relevance/reason, so a saved landscape
+    # can show role badges without re-deriving them; not in spec §6 (DECISIONS.md).
+    ranked: list[RankedPaper] = []
 
 
 class Run(BaseModel):
@@ -87,3 +89,4 @@ class Run(BaseModel):
     cost_usd: float = 0.0
     started_at: datetime
     finished_at: datetime | None = None
+    error: str | None = None  # set when status == "failed"

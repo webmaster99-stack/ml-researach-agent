@@ -343,4 +343,5 @@ def synthesize_landscape(
         themes=themes,
         reading_path=build_reading_path(topic, papers, ranked, extractions, themes, llm),
         edges=build_edges(papers),
+        ranked=ranked,
     )

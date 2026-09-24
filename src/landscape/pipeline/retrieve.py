@@ -56,7 +56,7 @@ def _max_opt(a: int | None, b: int | None) -> int | None:
     return max(a, b)
 
 
-def _merge(a: Paper, b: Paper) -> Paper:
+def merge_papers(a: Paper, b: Paper) -> Paper:
     """Combine two records for the same paper: keep the better-precedence
     canonical id, and fill in whatever either side is missing."""
     primary, secondary = a, b
@@ -89,7 +89,7 @@ def _dedupe_and_merge(papers: list[Paper]) -> list[Paper]:
     id_order: list[str] = []
     for paper in papers:
         if paper.paper_id in by_id:
-            by_id[paper.paper_id] = _merge(by_id[paper.paper_id], paper)
+            by_id[paper.paper_id] = merge_papers(by_id[paper.paper_id], paper)
         else:
             by_id[paper.paper_id] = paper
             id_order.append(paper.paper_id)
@@ -102,7 +102,7 @@ def _dedupe_and_merge(papers: list[Paper]) -> list[Paper]:
         title_key = _normalize_title(paper.title)
         canonical_key = by_title_key.get(title_key)
         if canonical_key is not None:
-            merged[canonical_key] = _merge(merged[canonical_key], paper)
+            merged[canonical_key] = merge_papers(merged[canonical_key], paper)
         else:
             by_title_key[title_key] = paper_id
             merged[paper_id] = paper
@@ -185,7 +185,7 @@ def enrich_with_semantic_scholar(
         if item:
             s2_paper = s2.to_paper(item)
             if s2_paper is not None:
-                paper = _merge(paper, s2_paper)
+                paper = merge_papers(paper, s2_paper)
             for ref in s2.reference_papers(item):
                 reference_pool.setdefault(ref.paper_id, ref)
         enriched.append(paper)

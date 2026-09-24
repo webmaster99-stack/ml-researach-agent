@@ -80,7 +80,11 @@ class LLMClient:
     @property
     def client(self) -> OpenAI:
         if self._client is None:
-            self._client = OpenAI(api_key=settings.openai_api_key)
+            self._client = OpenAI(
+                api_key=settings.openai_api_key,
+                timeout=settings.openai_timeout_seconds,
+                max_retries=settings.openai_max_retries,
+            )
         return self._client
 
     def _check_budget(self) -> None:

@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 
 from landscape.cache import DiskCache
 from landscape.llm import CostTracker, LLMClient
-from landscape.models import Paper
+from landscape.models import Extraction, Paper
 from landscape.pipeline.extract import _ExtractionFields, extract_paper, extract_papers
 
 
@@ -57,3 +57,24 @@ def test_extract_papers_returns_dict_keyed_by_paper_id(tmp_path):
     extractions = extract_papers(papers, llm)
 
     assert set(extractions) == {"arxiv:1", "arxiv:2"}
+
+
+def test_extract_papers_reuses_known_extractions_and_reports_progress(tmp_path):
+    fields = _ExtractionFields(problem="p", method="m", results="r", contribution="c")
+    llm = make_llm(tmp_path, fields)
+    papers = [make_paper("arxiv:1", "A"), make_paper("arxiv:2", "B")]
+    known = {
+        "arxiv:1": Extraction(
+            paper_id="arxiv:1", problem="old", method="m", results="r", contribution="c"
+        )
+    }
+    seen = []
+
+    extractions = extract_papers(
+        papers, llm, known=known, progress=lambda d, t: seen.append((d, t))
+    )
+
+    assert extractions["arxiv:1"].problem == "old"  # reused, not re-extracted
+    assert extractions["arxiv:2"].problem == "p"
+    llm.client.chat.completions.parse.assert_called_once()  # only the unknown paper
+    assert seen == [(1, 2), (2, 2)]

@@ -1,5 +1,5 @@
 from landscape.cache import DEFAULT_CACHE_DIR, DiskCache
-from landscape.config import REPO_ROOT, Settings
+from landscape.config import REPO_ROOT, Settings, settings
 
 
 def test_ranking_weights_sum_to_one():
@@ -68,3 +68,8 @@ def test_default_cache_dir_is_under_the_repo_root_regardless_of_cwd(tmp_path, mo
     assert DEFAULT_CACHE_DIR == REPO_ROOT / ".cache"
     # Resolve where an entry would go without writing anything to the real cache.
     assert DiskCache()._path("llm", "k").is_relative_to(REPO_ROOT / ".cache")
+
+
+def test_openai_timeout_is_bounded_well_below_the_sdk_default():
+    assert 0 < settings.openai_timeout_seconds <= 300  # SDK default is 600
+    assert settings.openai_max_retries <= 2

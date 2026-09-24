@@ -795,7 +795,132 @@ improvement if it matters: tell the judge to quote the extraction text it is
 objecting to, so a claim that isn't in the extraction can be discarded
 automatically.
 
+## M5 — App and persistence
+
+**Table classes live in `db.py`, separate from the Pydantic models — a change
+from the M1 plan** (which said M5 would add `table=True` to `models.py`).
+SQLModel `table=True` classes skip validation on construction, and nested
+models (themes, reading steps) need JSON columns and custom (de)serialization
+either way, so `models.py` stays plain validated Pydantic and `Store` converts
+at the boundary; the pipeline never sees a row class. List/nested fields are
+generic JSON columns to stay portable. **Postgres is untested** — the code uses
+only portable types, but no Postgres driver is a dependency and none was run;
+add `psycopg` and try it before relying on it. **No migrations:** tables are
+created if missing; a schema change means deleting the SQLite file (or a manual
+ALTER). Fine for a single-user local tool, worth revisiting if it's deployed.
+
+**Two small additions to the §6 models.** `Run.error` (why a run failed, shown
+in the UI) and `Landscape.ranked` (the selected papers' role/relevance/reason,
+so a saved landscape can show role badges without re-deriving them).
+`ReadingStep.prerequisite_paper_ids` was the earlier such addition.
+
+**What each stage saves.** Papers and extractions are global, keyed by
+`paper_id`, and reused across topics. A `stage_output` row per (topic, stage)
+holds the stage's output for the topic's *latest* run: `expand` → queries,
+`retrieve` → ordered candidate ids, `rank` → the selection, *every* scored
+paper (not only the selected), and the selected papers' embeddings (only those:
+all ~200 candidates' vectors would be megabytes, and synthesis only clusters
+the selected). Landscapes are never overwritten: each synthesis saves the next
+version for the topic (topic identity is case/whitespace-insensitive).
+Re-running a stage replaces that topic's saved output for it, not older
+landscapes.
+
+**`--from-stage X` re-runs X and everything after it, from the topic's saved
+outputs; it fails with `MissingStageError` (a clean CLI error) if an earlier
+stage was never saved.** Stages that need their predecessors' data load only
+what they use (e.g. `synthesize` loads the saved selection, papers,
+extractions and embeddings, and touches no source or LLM except synthesis).
+
+**Refresh (spec §5.6) = `--from-stage retrieve`, and "only rank and extract
+what's new" means *reuse*, not a special path.** The LLM re-rank skips papers
+already in the topic's previous `rank` output (their relevance/role/reason are
+reused) and only sends new ones; extraction skips papers already extracted
+(any topic). The cheap, deterministic steps — embedding pre-filter, final
+score, quota selection — re-run over the union, because the min-max
+normalisation depends on the whole pool. Consequence: **plain `landscape run
+"<existing topic>"` behaves like a refresh** (ratings/extractions reused, new
+version) except that it also re-runs expand; there is no separate "fresh, pay
+for everything again" mode. **Known limitation:** ratings are never
+invalidated, so after editing `rerank.md` or the model, old ratings are still
+reused until the topic's saved `rank` stage is replaced (e.g. by a run whose
+pre-filter set doesn't include them). There is no `--force` flag; add one if
+prompt iteration on an existing topic needs it. Also, a refresh always writes a
+new version even when nothing new was found (identical to the last one, at
+~$0 thanks to reuse) rather than detecting "unchanged".
+
+**Saving papers merges with what's stored** (`retrieve.merge_papers`, formerly
+private `_merge`): new non-empty values win, gaps are filled from the old row,
+citation counts take the max. Without this, a run whose Semantic Scholar
+enrichment was rate-limited would overwrite good citation data from an earlier
+run with nulls — and S2 429s are common here (see M2/M4).
+
+**Cost and spend.** `Run` rows are saved at start and after every stage
+(`_RunRecorder`), so a failed run keeps the tokens/cost it incurred, status
+`failed`, its stage and error. Total spend = sum of every run's `cost_usd`; the
+$7 warning appears whenever the total is at or above the threshold (CLI: to
+stderr after a run; UI: in the sidebar), not literally once. Nothing blocks a
+run when the total passes $10 — only the per-run cap in `llm.py` does. **A
+process killed mid-run (Ctrl-C is caught and recorded as failed, a hard kill or
+a Streamlit server restart is not) leaves its run row at `running` forever**,
+with the cost as of the last stage checkpoint.
+
+**Progress = `StageEvent` callbacks from `run_pipeline`** (`started` /
+`progress` / `done` / `skipped`, each with the run's spend so far). Extraction
+reports `n/total` per paper since it is the slowest stage; nothing finer-grained
+exists for retrieval or the reading-path call (one long LLM call).
+
+**Streamlit + background runs (`jobs.py`).** Streamlit re-executes the script
+on every interaction, so a run can't live in it: a `JobManager` (kept in
+`st.cache_resource`) starts the pipeline in a daemon thread and the UI polls a
+`Job` snapshot from `st.fragment(run_every=…)` — the thread never touches
+Streamlit. **One run at a time** (single user, small budget, and two runs of one
+topic would race on the landscape version). Job state is in memory only; the
+persisted record is the `run` row. When a run finishes the app jumps to its new
+landscape, and a failed run stays on screen with a Dismiss button. The UI is
+tested headlessly with `streamlit.testing.v1.AppTest` (no server, no live API).
+
+**Live verification (2026-09-24), real APIs.** `uv run landscape run "RAG"`
+(retrieval/LLM mostly served from the disk cache): 200 candidates, 30
+selected, 3 themes, **$0.0176**, saved as v1, progress lines on stderr. Then
+**Refresh topic clicked in the Streamlit app** (real thread, real fragment
+polling, viewed in a browser): expand skipped, retrieve re-ran, **0 papers to
+rate and 0 to extract → $0.0000**, saved as v2 with 83 citation links (S2
+worked this time, unlike M4's RAG run), the app jumped to v2, and v1 stayed in
+the sidebar. Checked in the SQLite file: two `completed` runs, RAG versions
+1 and 2. I did **not** live-test a refresh that finds genuinely new papers —
+that path is covered only by the mocked-pipeline tests (one new paper → one
+rerank batch of one and one extraction) — nor Postgres, nor a failed run in the
+browser (AppTest covers the failure UI).
+
+**Cosmetic fixes along the way.** `landscape run`'s summary line uses a plain
+`-` instead of an em dash (the M4-noted garbled character on a cp1252 console).
+`tests/test_cli.py`'s three `eval` tests still only pass when the whole suite
+is collected (or `tests/test_run_eval.py` is), because they patch
+`eval.run_eval.*` before anything has put the repo root on `sys.path` — true
+before M5 as well (verified on the pre-M5 tree); not fixed.
+
+### OpenAI request timeout (2026-09-24)
+
+`LLMClient` now builds its OpenAI client with `timeout=180 s, max_retries=1`
+(`config.openai_timeout_seconds` / `openai_max_retries`, overridable via
+`OPENAI_TIMEOUT_SECONDS` / `OPENAI_MAX_RETRIES`); the SDK defaults were 600 s
+and 2 retries, i.e. one hung call could stall a run (and the UI's "running"
+state) for ~30 min. Worst case is now ~6 min per call (2 attempts x 180 s),
+after which `openai.APITimeoutError` propagates, the run is recorded as
+`failed` with that error, and everything already paid for stays in the disk
+cache and DB, so a re-run resumes cheaply. **The 180 s is a judgment call, not
+a measurement:** nano calls take ~25 s (M4 notes) but I have no timing for the
+`gpt-5-mini` reading-path call over 30 paper cards, so if it ever times out on
+a healthy API, raise the setting rather than the retries — a timed-out request
+may still be billed, and a retry then pays twice. Not exercised against a real
+hung request; covered by tests that the client is built with the limits and that
+a timeout propagates without being cached or counted as cost. Applies to
+embeddings too (same client). The httpx clients for arXiv/S2/OpenAlex already
+had 30 s timeouts.
+
 ## Pending (deferred to their milestone)
+
+- ~~Explicit OpenAI request timeout~~ — done, see "OpenAI request timeout" below.
 
 - **rag (40%) and peft (44%) selected-stage recall still short of 70%**
   after the "Revisiting M2" fixes; diffusion (60%) is close. Remaining

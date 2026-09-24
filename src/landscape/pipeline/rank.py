@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import numpy as np
 from pydantic import BaseModel
@@ -40,6 +40,11 @@ class _RerankItem(BaseModel):
 
 class _RerankBatch(BaseModel):
     papers: list[_RerankItem]
+
+
+# Public name for one paper's LLM rating, so callers (the pipeline's persistence
+# layer) can build known ratings without importing a private class.
+Rating = _RerankItem
 
 
 def _cosine(a: list[float], b: list[float]) -> float:
@@ -122,15 +127,27 @@ def embedding_prefilter(
     return kept, embeddings_by_id
 
 
-def llm_rerank(topic: str, papers: list[Paper], llm: LLMClient) -> dict[str, _RerankItem]:
+def llm_rerank(
+    topic: str,
+    papers: list[Paper],
+    llm: LLMClient,
+    known: dict[str, Rating] | None = None,
+) -> dict[str, _RerankItem]:
     """Send batches of `rerank_batch_size` abstracts to the LLM and collect a
     relevance/role/reason rating for every paper. A paper the model fails to
     rate (dropped from its response) gets a default `tangential`/0 rating
     rather than being silently excluded from scoring — see DECISIONS.md.
+
+    Papers with an entry in `known` (ratings from an earlier run of the same
+    topic) are reused as-is and never sent to the LLM — this is what makes a
+    refresh only pay for papers that are new (spec §5.6). Results keep the
+    order of `papers`.
     """
+    known = known or {}
     results: dict[str, _RerankItem] = {}
-    for i in range(0, len(papers), settings.rerank_batch_size):
-        batch = papers[i : i + settings.rerank_batch_size]
+    to_rate = [p for p in papers if p.paper_id not in known]
+    for i in range(0, len(to_rate), settings.rerank_batch_size):
+        batch = to_rate[i : i + settings.rerank_batch_size]
         listing = "\n".join(f"- ({p.paper_id}) {p.title}: {p.abstract}" for p in batch)
         user = _RERANK_TEMPLATE.format(topic=topic, papers=listing)
         response = llm.complete_structured(
@@ -151,7 +168,7 @@ def llm_rerank(topic: str, papers: list[Paper], llm: LLMClient) -> dict[str, _Re
                     reason="LLM did not return a rating for this paper.",
                 ),
             )
-    return results
+    return {p.paper_id: known.get(p.paper_id) or results[p.paper_id] for p in papers}
 
 
 def _normalize(values: list[float]) -> list[float]:
@@ -224,6 +241,15 @@ def compute_final_scores(
     return ranked
 
 
+def recent_cutoff_year(now_year: int | None = None) -> int:
+    """First publication year counted as "recent" (spec §5.3.4's "last 18
+    months"). `Paper` only stores a year, not a month, so this is the year-level
+    approximation "the current calendar year or the previous one" — see
+    DECISIONS.md."""
+    now_year = now_year or datetime.now(UTC).year
+    return now_year - math.ceil(settings.recent_months / 12) + 1
+
+
 def select_with_quotas(
     ranked: list[RankedPaper], papers_by_id: dict[str, Paper]
 ) -> list[RankedPaper]:
@@ -233,19 +259,16 @@ def select_with_quotas(
     `survey_quota_max` surveys, no `tangential` papers. Remaining slots are
     filled by `final_score` (spec §5.3.4).
 
-    `Paper` only stores a publication year, not month, so "last
-    `recent_months` (18)" is approximated as "published in the current
-    calendar year or the previous one" — see DECISIONS.md.
+    "Recent" is the year-level approximation in `recent_cutoff_year()`.
     """
-    now_year = datetime.now(UTC).year
-    recent_cutoff_year = now_year - math.ceil(settings.recent_months / 12) + 1
+    cutoff_year = recent_cutoff_year()
 
     eligible = [rp for rp in ranked if rp.role != "tangential"]
     eligible.sort(key=lambda rp: rp.final_score, reverse=True)
 
     def is_recent(rp: RankedPaper) -> bool:
         year = papers_by_id[rp.paper_id].year
-        return year is not None and year >= recent_cutoff_year
+        return year is not None and year >= cutoff_year
 
     foundational = [rp for rp in eligible if rp.role == "foundational"]
     recent = [rp for rp in eligible if is_recent(rp)]
@@ -273,21 +296,41 @@ def select_with_quotas(
     return result[: settings.selection_max]
 
 
-def rank_papers(
-    topic: str, queries: list[str], candidates: list[Paper], llm: LLMClient
-) -> tuple[list[RankedPaper], dict[str, list[float]]]:
-    """Full ranking pipeline: embedding pre-filter -> LLM re-rank -> final
-    score -> quota selection. Returns the selected `RankedPaper`s (sorted by
-    `final_score`, descending) and every pre-filtered candidate's embedding
-    (for reuse by synthesis's clustering step)."""
+class RankResult(NamedTuple):
+    selected: list[RankedPaper]  # sorted by final_score, descending
+    embeddings: dict[str, list[float]]  # every candidate's embedding
+    scored: list[RankedPaper]  # every pre-filtered paper, before quota selection
+
+
+def rank(
+    topic: str,
+    queries: list[str],
+    candidates: list[Paper],
+    llm: LLMClient,
+    known_ratings: dict[str, Rating] | None = None,
+) -> RankResult:
+    """Full ranking pipeline: embedding pre-filter -> LLM re-rank (skipping
+    papers in `known_ratings`) -> final score -> quota selection. `scored`
+    holds every pre-filtered paper's `RankedPaper`, which is what a later run
+    of the same topic passes back in as `known_ratings`."""
     prefiltered, embeddings = embedding_prefilter(topic, queries, candidates, llm)
     if not prefiltered:
-        return [], embeddings
+        return RankResult([], embeddings, [])
 
     papers_by_id = {p.paper_id: p for p in prefiltered}
-    rerank_results = llm_rerank(topic, prefiltered, llm)
+    rerank_results = llm_rerank(topic, prefiltered, llm, known_ratings)
     scored = compute_final_scores(rerank_results, papers_by_id)
     selected = select_with_quotas(scored, papers_by_id)
     selected.sort(key=lambda rp: rp.final_score, reverse=True)
 
-    return selected, embeddings
+    return RankResult(selected, embeddings, scored)
+
+
+def rank_papers(
+    topic: str, queries: list[str], candidates: list[Paper], llm: LLMClient
+) -> tuple[list[RankedPaper], dict[str, list[float]]]:
+    """`rank()` without known ratings: the selected `RankedPaper`s (sorted by
+    `final_score`, descending) and every candidate's embedding (for reuse by
+    synthesis's clustering step)."""
+    result = rank(topic, queries, candidates, llm)
+    return result.selected, result.embeddings

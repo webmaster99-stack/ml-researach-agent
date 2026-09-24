@@ -5,7 +5,9 @@ flat paper list: themes, an ordered reading path, per-paper cards, and real
 citation relationships. See `research-landscape-plan.md` for the full spec
 and `DECISIONS.md` for choices made while building it.
 
-Status: milestone M4 (synthesis) complete. `landscape run "<topic>"` works
+Status: milestone M5 (app and persistence) complete: results are saved to SQLite (versioned per topic), stages can be re-run with `--from-stage`, a topic can be refreshed (only new papers are rated/extracted), and there is a Streamlit UI (`uv run streamlit run app/streamlit_app.py`).
+
+Earlier, at M4: `landscape run "<topic>"` works
 end-to-end with arXiv + Semantic Scholar + OpenAlex retrieval (deduped,
 enriched, citation-snowballed), a full rank pipeline (embedding pre-filter,
 LLM re-rank, weighted scoring, quota-based selection to ~30 papers),
@@ -22,6 +24,9 @@ abstracts with a cheap LLM judge.
 ```
 uv sync
 cp .env.example .env   # fill in OPENAI_API_KEY at minimum
+
+uv run streamlit run app/streamlit_app.py   # the app
+uv run landscape run "RAG"                  # or the CLI
 ```
 
 ## Development

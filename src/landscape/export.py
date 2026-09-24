@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from landscape.models import Extraction, Landscape, Paper, Run
+from landscape.models import Extraction, Landscape, Paper, ReadingStep, Run
 
 
 def slugify(topic: str) -> str:
@@ -24,14 +24,18 @@ def _link(paper: Paper) -> str:
     return f"[{paper.title}]({paper.url})"
 
 
-def _reading_path_lines(landscape: Landscape, papers: dict[str, Paper]) -> list[str]:
-    lines = ["## Reading path", ""]
-    # Tracks in the order they first appear in the path; numbering stays global.
-    tracks: dict[str, list] = {}
+def reading_path_by_track(landscape: Landscape) -> dict[str, list[ReadingStep]]:
+    """The reading path grouped by track, tracks in the order they first appear
+    in the path. Step numbering (`ReadingStep.order`) stays global."""
+    tracks: dict[str, list[ReadingStep]] = {}
     for step in landscape.reading_path:
         tracks.setdefault(step.track, []).append(step)
+    return tracks
 
-    for track, steps in tracks.items():
+
+def _reading_path_lines(landscape: Landscape, papers: dict[str, Paper]) -> list[str]:
+    lines = ["## Reading path", ""]
+    for track, steps in reading_path_by_track(landscape).items():
         lines += [f"### {track}", ""]
         for step in steps:
             paper = papers[step.paper_id]

@@ -57,6 +57,13 @@ class Settings(BaseSettings):
     # default (when DATABASE_URL isn't set) is anchored too, not just env values.
     database_url: str = Field("sqlite:///./landscape.db", validate_default=True)
 
+    # Per-request limits for OpenAI calls. The SDK's defaults (10 min, 2 retries)
+    # would let one hung call block a run for ~30 min. Nano calls take ~25 s;
+    # 180 s leaves headroom for the strong-tier reading-path call. Overridable
+    # via OPENAI_TIMEOUT_SECONDS / OPENAI_MAX_RETRIES.
+    openai_timeout_seconds: float = 180.0
+    openai_max_retries: int = 1
+
     # --- budget ---
     total_budget_usd: float = 10.00
     max_cost_per_run_usd: float = 0.25
