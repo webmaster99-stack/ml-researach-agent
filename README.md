@@ -5,13 +5,17 @@ flat paper list: themes, an ordered reading path, per-paper cards, and real
 citation relationships. See `research-landscape-plan.md` for the full spec
 and `DECISIONS.md` for choices made while building it.
 
-Status: milestone M3 (ranking) complete. `landscape run "<topic>"` works
+Status: milestone M4 (synthesis) complete. `landscape run "<topic>"` works
 end-to-end with arXiv + Semantic Scholar + OpenAlex retrieval (deduped,
 enriched, citation-snowballed), a full rank pipeline (embedding pre-filter,
 LLM re-rank, weighted scoring, quota-based selection to ~30 papers),
-extraction and simple clustering, and writes a Markdown landscape to
-`./output/`. `landscape eval` reports candidate- and selected-stage recall
-against the gold lists, cost and runtime for the 3 fixed eval topics.
+extraction, and synthesis (themes, an overview, an ordered reading path with
+prerequisites, and real citation edges, with grounding checks on every
+LLM-emitted paper id), and writes a Markdown landscape to `./output/`.
+`landscape eval` reports candidate- and selected-stage recall against the
+gold lists, cost and runtime for the 3 fixed eval topics; `landscape eval
+--grounding` also spot-checks 10 extractions per topic against their
+abstracts with a cheap LLM judge.
 
 ## Setup
 

@@ -8,8 +8,24 @@ has passed.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pathlib import Path
+
+from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _find_repo_root() -> Path:
+    """The repo root (`src/landscape/config.py` -> two levels up), so `.env`,
+    the disk cache and the SQLite file resolve to the same place regardless of
+    the current working directory. Falls back to the cwd if this file isn't
+    inside a checkout (e.g. installed into site-packages), where "two levels
+    up" would be meaningless."""
+    candidate = Path(__file__).resolve().parents[2]
+    return candidate if (candidate / "pyproject.toml").exists() else Path.cwd()
+
+
+REPO_ROOT = _find_repo_root()
+_SQLITE_PREFIX = "sqlite:///"
 
 
 class ModelPrices(BaseModel):
@@ -31,13 +47,15 @@ class ModelPrices(BaseModel):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=REPO_ROOT / ".env", extra="ignore")
 
     # --- credentials / connection ---
     openai_api_key: str = ""
     s2_api_key: str = ""
     openalex_api_key: str = ""
-    database_url: str = "sqlite:///./landscape.db"
+    # Relative sqlite paths are anchored to REPO_ROOT; validate_default so the
+    # default (when DATABASE_URL isn't set) is anchored too, not just env values.
+    database_url: str = Field("sqlite:///./landscape.db", validate_default=True)
 
     # --- budget ---
     total_budget_usd: float = 10.00
@@ -87,6 +105,21 @@ class Settings(BaseSettings):
     openalex_min_seconds_between_requests: float = 0.1
 
     prices: ModelPrices = Field(default_factory=ModelPrices)
+
+    @field_validator("database_url")
+    @classmethod
+    def _anchor_relative_sqlite_path(cls, url: str) -> str:
+        """Resolve a *relative* sqlite file path against the repo root, so the
+        DB doesn't move with the cwd. Applies to values from `.env` too (the
+        `.env.example` default is `sqlite:///./landscape.db`), not just the
+        code default. Absolute paths, `:memory:` and non-sqlite URLs (e.g.
+        Postgres) are left untouched."""
+        if not url.startswith(_SQLITE_PREFIX):
+            return url
+        raw = url[len(_SQLITE_PREFIX) :]
+        if not raw or raw.startswith(":memory:") or Path(raw).is_absolute():
+            return url
+        return _SQLITE_PREFIX + (REPO_ROOT / raw).resolve().as_posix()
 
 
 settings = Settings()

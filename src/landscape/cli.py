@@ -46,16 +46,10 @@ def run(topic: str, from_stage: str | None, output: str | None) -> None:
 @click.option("--grounding", is_flag=True, help="Also run the grounding spot-check.")
 def eval(grounding: bool) -> None:
     """Report gold-list recall, cost and runtime for the fixed eval topics."""
-    if grounding:
-        raise NotImplementedError(
-            "--grounding needs extraction data over the selected papers, which pairs "
-            "naturally with M4's full grounding-check work — see DECISIONS.md."
-        )
-
     # eval/ lives at the repo root, alongside src/, not inside the installed
     # `landscape` package — add the repo root to sys.path to import it.
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
-    from eval.run_eval import report_eval
+    from eval.run_eval import report_eval, report_grounding
 
     llm = LLMClient()
     results = report_eval(llm)
@@ -65,6 +59,17 @@ def eval(grounding: bool) -> None:
             f"candidates) · selected {r['selected_recall']:.0%} ({r['n_selected']} selected, "
             f"{r['n_gold']} gold) · ${r['cost_usd']:.4f} · {r['runtime_s']:.1f}s"
         )
+
+    if grounding:
+        checks = report_grounding(llm, results)
+        for topic_key, g in checks.items():
+            click.echo(
+                f"{topic_key} grounding: {g['pass_rate']:.0%} "
+                f"({g['n_supported']}/{g['n_checked']} extractions supported by their abstract)"
+            )
+            for failure in g["failures"]:
+                click.echo(f"  unsupported: {failure['paper_id']}: {'; '.join(failure['claims'])}")
+
     click.echo(f"total cost: ${llm.tracker.cost_usd:.4f}")
 
 

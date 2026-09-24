@@ -61,6 +61,9 @@ class ReadingStep(BaseModel):
     paper_id: str
     why_now: str
     track: str  # "Start here", "Foundations", theme name, "Recent"
+    # Earlier steps in the path worth reading first (spec §5.5: "lists its
+    # prerequisites"); always ids of selected papers, see DECISIONS.md.
+    prerequisite_paper_ids: list[str] = []
 
 
 class Landscape(BaseModel):

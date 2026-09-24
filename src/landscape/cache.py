@@ -12,7 +12,10 @@ import json
 from pathlib import Path
 from typing import Any
 
-DEFAULT_CACHE_DIR = Path(".cache")
+from landscape.config import REPO_ROOT
+
+# Anchored to the repo root, not the cwd, so every entry point shares one cache.
+DEFAULT_CACHE_DIR = REPO_ROOT / ".cache"
 
 
 class DiskCache:

@@ -1,6 +1,6 @@
-"""Markdown export of a Landscape (M1 acceptance criterion). The full paper
-card / reading path layout from spec §8 lands with the Streamlit UI in M5;
-this covers themes + paper cards, which is all M1 produces.
+"""Markdown export of a Landscape: overview, reading path (grouped by track),
+then themes with paper cards. The full interactive layout from spec §8 lands
+with the Streamlit UI in M5.
 """
 
 from __future__ import annotations
@@ -20,6 +20,30 @@ def default_output_path(topic: str) -> Path:
     return Path("output") / f"{slugify(topic)}.md"
 
 
+def _link(paper: Paper) -> str:
+    return f"[{paper.title}]({paper.url})"
+
+
+def _reading_path_lines(landscape: Landscape, papers: dict[str, Paper]) -> list[str]:
+    lines = ["## Reading path", ""]
+    # Tracks in the order they first appear in the path; numbering stays global.
+    tracks: dict[str, list] = {}
+    for step in landscape.reading_path:
+        tracks.setdefault(step.track, []).append(step)
+
+    for track, steps in tracks.items():
+        lines += [f"### {track}", ""]
+        for step in steps:
+            paper = papers[step.paper_id]
+            year = f" ({paper.year})" if paper.year is not None else ""
+            lines.append(f"{step.order}. {_link(paper)}{year} — {step.why_now}")
+            if step.prerequisite_paper_ids:
+                names = ", ".join(papers[pid].title for pid in step.prerequisite_paper_ids)
+                lines.append(f"   - *Read first:* {names}")
+        lines.append("")
+    return lines
+
+
 def render_markdown(
     topic: str,
     landscape: Landscape,
@@ -32,8 +56,14 @@ def render_markdown(
     if landscape.overview:
         lines += [landscape.overview, ""]
 
-    lines.append(f"*{len(papers)} papers selected · ${run.cost_usd:.4f}*")
+    lines.append(
+        f"*{len(papers)} papers selected · {len(landscape.edges)} citation links among them · "
+        f"${run.cost_usd:.4f}*"
+    )
     lines.append("")
+
+    if landscape.reading_path:
+        lines += _reading_path_lines(landscape, papers)
 
     lines.append("## Themes")
     lines.append("")
@@ -47,7 +77,7 @@ def render_markdown(
             extraction = extractions[paper_id]
             anchor = " — anchor paper" if paper_id in theme.anchor_paper_ids else ""
             year = paper.year if paper.year is not None else "n/a"
-            lines.append(f"#### [{paper.title}]({paper.url}){anchor}")
+            lines.append(f"#### {_link(paper)}{anchor}")
             lines.append(f"*{year}*")
             lines.append("")
             lines.append(f"- **Problem:** {extraction.problem}")

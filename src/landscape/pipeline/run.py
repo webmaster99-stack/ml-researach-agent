@@ -1,9 +1,10 @@
-"""Pipeline orchestrator. M3: expand -> retrieve (arXiv + Semantic Scholar +
+"""Pipeline orchestrator. M4: expand -> retrieve (arXiv + Semantic Scholar +
 OpenAlex, deduped/enriched/snowballed) -> rank (embedding pre-filter + LLM
 re-rank + weighted final score + quota selection) -> extract -> synthesize
-(simple clustering). Persistence (saving each stage to the DB, `--from-stage`
-resumption) lands in M5 — see DECISIONS.md. Every HTTP/LLM call is
-disk-cached regardless, so re-running the same topic still costs nothing.
+(themes, overview, reading path, citation edges, with grounding checks).
+Persistence (saving each stage to the DB, `--from-stage` resumption) lands in
+M5 — see DECISIONS.md. Every HTTP/LLM call is disk-cached regardless, so
+re-running the same topic still costs nothing.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from landscape.pipeline.expand import expand_queries
 from landscape.pipeline.extract import extract_papers
 from landscape.pipeline.rank import rank_papers
 from landscape.pipeline.retrieve import retrieve_candidates
-from landscape.pipeline.synthesize import build_themes
+from landscape.pipeline.synthesize import synthesize_landscape
 from landscape.sources.arxiv import ArxivClient
 from landscape.sources.openalex import OpenAlexClient
 from landscape.sources.semantic_scholar import SemanticScholarClient
@@ -44,16 +45,8 @@ def run_pipeline(
     selected = [candidates_by_id[rp.paper_id] for rp in ranked]
 
     extractions = extract_papers(selected, llm)
-    themes = build_themes(selected, extractions, embeddings, llm)
-
-    landscape = Landscape(
-        topic=topic,
-        created_at=started_at,
-        version=1,
-        overview="",
-        themes=themes,
-        reading_path=[],
-        edges=[],
+    landscape = synthesize_landscape(
+        topic, selected, ranked, extractions, embeddings, llm, created_at=started_at
     )
     run = Run(
         topic=topic,

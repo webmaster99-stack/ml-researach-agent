@@ -583,6 +583,218 @@ well-documented, still-open item rather than chased indefinitely — every
 fix so far has been verified against real data with a clear, reproducible
 before/after, and diminishing returns are setting in per fix.
 
+## M4 — Synthesis
+
+**Misplaced papers are reassigned once, from the original centroids, with no
+re-label.** Spec §5.5 says the LLM may flag a paper as misplaced and it gets
+reassigned to its next-closest cluster. `theme_label.md` now asks for
+`misplaced_paper_ids` in the same per-cluster call (no extra LLM call), told
+to flag only clearly off-topic papers. `_reassign_misplaced()` moves each
+flagged paper to the cluster whose centroid is most cosine-similar (excluding
+its own), with centroids computed once from the original clustering so the
+result doesn't depend on move order. Three guards: ids the LLM flagged that
+aren't in that cluster are ignored; a move that would empty its source
+cluster is skipped (a model flagging *every* paper can't delete a theme); and
+if the moved paper was an anchor, the source's anchors are repaired. The
+receiving theme is **not** re-labelled — its name/description were written
+before the move, and a second labelling pass would cost extra calls for a
+change of one paper.
+
+**The overview is a cheap-tier call, not the strong tier.** Spec §5.5 only
+specifies "a 1-paragraph summary", while §7 says to use the stronger model
+"only for the reading-path call". It's summarising theme descriptions the
+LLM already wrote (not the raw abstracts), which is an easy task for the
+nano model, so it follows §7 literally.
+
+**`ReadingStep` gains `prerequisite_paper_ids: list[str]`.** Spec §5.5 says
+each step "lists its prerequisites", but the §6 `ReadingStep` starting point
+has no field for it (`Extraction.prerequisites` are free-text *concepts*, not
+papers). Chose paper ids of *earlier steps in the path* over concept strings:
+it's actionable ("read X first"), and it puts a second class of LLM-emitted
+paper ids under the grounding check instead of leaving free text unchecked.
+Prerequisites that aren't earlier in the path (or are the step itself) are
+dropped deterministically — a "prerequisite" placed later is meaningless.
+
+**Grounding check: regenerate once *with feedback*, then drop + warn.**
+Spec §5.5: every paper id in the LLM output must exist in the selected set;
+regenerate once; if it still fails, drop the invalid reference and log a
+warning. Covers step `paper_id`s *and* `prerequisite_paper_ids`. The
+regenerate call appends a sentence to the prompt naming the bad ids — this
+isn't just a nicety: `llm.py` caches by prompt, so re-sending the identical
+prompt would replay the cached bad answer and "regenerate" would silently be
+a no-op. Dropping an invalid *step* removes it from the path (remaining
+steps are renumbered); dropping an invalid *prerequisite* just removes that
+one link. Warnings go through `logging` (`landscape.pipeline.synthesize`),
+matching how `retrieve.py` reports degraded sources; they are not persisted
+on the `Landscape`.
+
+**Track and `order` are repaired deterministically instead of triggering a
+regeneration.** These are not paper ids, so §5.5's grounding rule doesn't
+cover them, and a strong-tier retry is the most expensive call in the
+pipeline. `order` is the step's position (the model's own numbering is never
+used); a track that differs from "Start here" / "Foundations" / "Recent" / a
+theme name only by case is normalised; anything else falls back to the
+paper's own theme name; a paper listed twice keeps its first step.
+
+**The reading path doesn't have to include every paper.** Spec §5.5 lays out
+"1 survey → foundational → a short track per theme → 2-3 recent", i.e. a
+curated path, not a full ordering. The prompt says leaving out low-value
+papers is fine. Every selected paper still appears in its theme section of the
+export, so nothing is lost.
+
+**Edges come only from `Paper.reference_ids` (Semantic Scholar).**
+`build_edges()` emits `(citing, cited)` for each selected paper's references
+that are also selected (deduped, no self-loops). A selected paper with no S2
+reference data (found only via arXiv/OpenAlex, or S2 rate-limited during
+retrieval) contributes no outgoing edges, so the edge count is a lower bound
+under S2 degradation, never an overcount.
+
+**`--grounding` (spec §10) is implemented here.** `report_eval()` now also
+returns each topic's selected `Paper`s so `report_grounding()` reuses them
+instead of running retrieve/rank a second time. For each topic it samples 10
+selected papers, extracts them (through the normal cached `extract_paper`, so
+the extractions are reusable by real runs), and asks the cheap model "is
+every claim supported by the abstract?" (`prompts/grounding_judge.md`,
+structured `supported` + `unsupported_claims`). The sample is seeded
+(`random.Random(0)`) so a re-run judges the same papers and is served from
+the disk cache for free; the trade-off is that it always checks the same 10
+per topic (change `seed` for a fresh sample). A judge this small is
+lenient/noisy, so treat the pass rate as a smoke test, not a proof.
+
+**Live verification (2026-09-23), `landscape run` on the 3 eval topics,
+against the real OpenAI/arXiv/S2/OpenAlex APIs** (retrieval/rank were mostly
+disk-cached from M3; extraction of newly selected papers, theme labels,
+overview and the `gpt-5-mini` reading path were paid):
+
+```
+                 papers  themes  reading-path steps  edges  cost
+RAG                30       3            18             0    $0.0511
+LoRA / PEFT        30       5            21             0    $0.0463
+diffusion models   30       3            21           171    $0.0663
+```
+
+All three under the $0.10 target and $0.25 cap (themes and steps counted
+from the export's headings/numbered items). By hand, the reading paths read well: the survey
+first, then the foundational papers (REALM + the original RAG paper; LoRA +
+the unified-PEFT papers; DDPM/DDIM/Latent Diffusion), then one track per
+theme, then recent work, with every "read first" prerequisite pointing at an
+earlier step and every id grounded (no regeneration was needed in these
+runs, as far as the warnings on stderr show).
+
+**Edges are verified on real data for diffusion only.** RAG and LoRA got `0
+citation links` because Semantic Scholar's batch enrichment 429'd during
+retrieval, so no selected paper had reference data (`build_edges()` degrades
+to "no edges", as designed — see above). Diffusion's enrichment succeeded and
+produced 171 edges. Offline re-check from the cached S2 batch responses
+(29 of the 30 selected papers found in the cache): 160 edges recomputed,
+the ~11 difference presumably belonging to the one selected paper not in the
+cache (a survey), not confirmed; within-set most-cited papers are DDPM (26),
+Diffusion Beats GANs (23), Latent Diffusion (19), DDIM (19), Improved DDPM
+(15); 2 of 160 edges point at a *newer* paper (a 2022 survey citing 2023
+ControlNet, DPM-Solver++ citing Stable Video Diffusion), which comes from
+S2's reference data, not the LLM — likely preprint-revision dating, not
+checked. **Still open:** re-run RAG and LoRA in a quiet S2 window to see
+non-zero edges there too.
+
+**Known weaknesses, not fixed in M4:**
+- *The overview was weak* in all three exports (fixed, see "Overview prompt
+  tightened" below).
+- *Theme quality varies:* RAG produced only 3 themes, one oddly named
+  ("Retrieval-Augmented Language Models (RAG)"), and a "Surveys & Benchmarks"
+  theme that lumps domain surveys (education, healthcare) with general ones.
+  This is clustering (`min_theme_clusters` = 3, silhouette choice), not the
+  labeling step.
+- *"Re-running the same topic costs nothing" is only true if retrieval is
+  identical.* A re-run of diffusion missed the S2 batch cache (a different
+  candidate set changes the batch request key) and went to the live API,
+  which 429'd. The LLM/embedding caches stay valid, but retrieval isn't
+  fully reproducible under S2 degradation. M5's persistence (saving the
+  candidate set per stage) is the real fix.
+- *Wall-clock time is long:* ~16 min (RAG), ~12 min (LoRA), ~40 min
+  (diffusion, including a ~10-min stretch with no LLM cache writes that
+  resolved by itself; cause not identified — plausibly OpenAI-side
+  latency). Nano/mini calls took ~25 s each; `run_pipeline` has no progress
+  output yet (progress callbacks are M5).
+- `LLMClient` uses the OpenAI SDK's default request timeout/retries; a hung
+  request can block for many minutes. Worth setting an explicit timeout.
+- Cosmetic: `landscape run`'s summary line prints a garbled "—" on a
+  Windows cp1252 console (pre-existing, M1).
+
+**Overview prompt tightened (2026-09-24).** The M4 live exports' overviews
+were 111-161-word run-ons that walked the theme descriptions one by one.
+Rewrote `prompts/overview.md` in three passes, each checked by regenerating
+only the overview for all 3 topics from the real theme names/descriptions in
+the exports (identical inputs to `write_overview`; ~$0.005 per pass, no
+re-run of retrieval): (1) 3-4 sentences / ~90 words, don't enumerate themes,
+banned "theme/cluster/strand/another/a third" stepping; result was shorter
+but ended in generic filler ("a newcomer will see how..."). (2) Required a
+concrete "how the directions connect" closing sentence — this **made it worse
+in a different way**: the nano model invented causal links the themes never
+state (e.g. "faster solvers enable tighter feedback and more precise edits").
+(3) Final: 3 sentences / ~80 words; sentence 2 describes one or two
+directions in its own words (no copying theme names, no lists); sentence 3
+states only relationships the themes actually state, else the shared
+problem — "never invent a causal link"; no addressing the reader. Result:
+67-78 words, exactly 3 sentences, synthesized rather than enumerated, and on
+a manual read the closing sentences state shared goals rather than
+invented mechanisms. Not guaranteed faithful — a nano model can still
+embellish; the check was a read-through against the theme text, not an
+automated one. The exports already in `output/` still contain the old
+overviews until those topics are re-run.
+
+**`.env`, the disk cache and the SQLite file are anchored to the repo root
+(2026-09-24).** Found while checking API-key loading: `config.py`'s
+`env_file=".env"`, `cache.py`'s `Path(".cache")` and the
+`sqlite:///./landscape.db` default were all resolved against the *current
+directory*, so running from anywhere but the repo root silently loaded all
+three API keys as `""` (S2/OpenAlex quietly fell back to unauthenticated;
+OpenAI failed with a confusing "Missing credentials"), split the disk cache
+in two, and would have created a second DB. `config.REPO_ROOT` (two levels up
+from `config.py`, falling back to the cwd if there's no `pyproject.toml`
+there, e.g. a non-editable install) now anchors all three. The gotcha for the
+DB: the real `.env` sets `DATABASE_URL=sqlite:///./landscape.db` (copied from
+`.env.example`), which overrides the code default, so anchoring only the
+default would have changed nothing. A `field_validator` (with
+`validate_default=True`, since pydantic skips validators on defaults
+otherwise) resolves *relative* sqlite paths against `REPO_ROOT` whatever their
+source, and leaves absolute paths, `:memory:` and non-sqlite (Postgres) URLs
+alone. Verified from C:/Users/ilian and C:/Windows: all 3 keys load, the cache
+dir and DB path resolve to the repo, and SQLAlchemy parses/connects to the
+anchored URL even with the spaces in `VS Code Projects`. Deliberately *not*
+changed: `./output/` (the Markdown export dir, `export.py`/`cli.py`). It's an
+output location the user may want relative to where they run the command,
+and it wasn't one of the config/state paths at issue.
+
+**Live `--grounding` spot-check (2026-09-24).** `uv run landscape eval
+--grounding`, real APIs, total **$0.0301** (recall pass + 30 extractions/30
+judge calls). Recall reproduced the post-"Revisiting M2" numbers exactly
+(candidate 50/67/60%, selected 40/44/60% for rag/peft/diffusion), as expected
+from the disk cache; two S2 429s during the run didn't change it.
+
+```
+rag        grounding 90% (9/10)
+peft       grounding 90% (9/10)
+diffusion  grounding 90% (9/10)
+```
+
+I inspected all 3 failures against the abstracts and the cached extractions:
+**1 judge false positive** (InfLoRA: the "unsupported claim" appears in none
+of the four extraction fields the judge sees, and the abstract's own title
+says low-rank adaptation), **1 real but mild overclaim** (HippoRAG 2 described
+as "a non-parametric continual learning framework"; the abstract calls it a
+RAG framework that "paves the way for" that), and **1 paper with a real small
+slip the judge didn't cite** (Video LDM: extraction says the temporal layers
+generalize to "image-to-video LDMs", the abstract says "text-to-image LDMs";
+the claim the judge actually flagged was a fair paraphrase). None involves an
+invented number or result. Caveats: 10 papers per topic from a fixed seed, a
+nano judge that can emit claims not in the extraction (so failures need a
+human read, as above), and I only inspected the failures, not the 27
+passes, so the judge's false-negative rate is unmeasured. Treat 90% as
+"no fabricated numbers found", not "90% precisely faithful". A cheap
+improvement if it matters: tell the judge to quote the extraction text it is
+objecting to, so a claim that isn't in the extraction can be discarded
+automatically.
+
 ## Pending (deferred to their milestone)
 
 - **rag (40%) and peft (44%) selected-stage recall still short of 70%**
@@ -591,8 +803,6 @@ before/after, and diminishing returns are setting in per fix.
   Intrinsic-Dimensionality) in that section — closing them further would
   need a larger query budget than spec's "5-6" or a domain-specific seed
   list, not another generic-pipeline fix.
-- **Reading path, overview, citation edges, grounding-retry-then-drop,
-  `--grounding` spot-check** — M4.
 - `S2_API_KEY` and `OPENALEX_API_KEY` are now set in this repo's `.env`
   (2026-09-22) — done. `eval/run_eval.py`'s candidate-recall numbers in M2's
   live-verification note above still reflect the unauthenticated run;

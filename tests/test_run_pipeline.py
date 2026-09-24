@@ -12,7 +12,12 @@ from landscape.pipeline.expand import _QueryExpansion
 from landscape.pipeline.extract import _ExtractionFields
 from landscape.pipeline.rank import _RerankBatch, _RerankItem
 from landscape.pipeline.run import run_pipeline
-from landscape.pipeline.synthesize import _ClusterLabel
+from landscape.pipeline.synthesize import (
+    _ClusterLabel,
+    _Overview,
+    _ReadingPathResponse,
+    _StepFields,
+)
 
 
 def fake_parse_response(parsed):
@@ -70,6 +75,22 @@ def test_run_pipeline_produces_a_landscape_with_themes_under_budget(tmp_path):
             return fake_parse_response(
                 _ClusterLabel(name="Theme", description="desc", anchor_paper_ids=[])
             )
+        if response_format is _Overview:
+            return fake_parse_response(_Overview(overview="A field overview."))
+        if response_format is _ReadingPathResponse:
+            return fake_parse_response(
+                _ReadingPathResponse(
+                    steps=[
+                        _StepFields(
+                            paper_id=p.paper_id,
+                            track="Foundations",
+                            why_now="read it",
+                            prerequisite_paper_ids=[],
+                        )
+                        for p in papers[:3]
+                    ]
+                )
+            )
         raise AssertionError(f"unexpected response_format: {response_format}")
 
     openai_mock.chat.completions.parse.side_effect = parse_side_effect
@@ -93,5 +114,8 @@ def test_run_pipeline_produces_a_landscape_with_themes_under_budget(tmp_path):
     assert set(extractions) == set(papers_by_id)
     assert landscape.themes
     assert sum(len(t.paper_ids) for t in landscape.themes) == n_papers
+    assert landscape.overview == "A field overview."
+    assert [step.order for step in landscape.reading_path] == [1, 2, 3]
+    assert {step.paper_id for step in landscape.reading_path} <= set(papers_by_id)
     assert run.cost_usd == llm.tracker.cost_usd
     assert run.cost_usd < 0.05
