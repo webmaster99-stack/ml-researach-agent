@@ -1046,11 +1046,23 @@ top-level secrets as environment variables, so `Settings` needed no
 Streamlit-specific code (this is documented Streamlit behaviour that was not
 run here).
 
-**Postgres is still untested against a real server.** Only the URL rewrite and
-the engine options are unit-tested (no connection made). Docker Desktop's
-daemon was not running and I did not start it or use the locally installed
-PostgreSQL server; the JSON columns and `Store` queries have only ever run on
-SQLite. Verify with a throwaway container before relying on it.
+**Postgres verified against a real server (2026-09-25), locally only.** A
+throwaway `postgres:17` Docker container (removed afterwards; nothing hosted was
+touched). (1) The DB-, pipeline-, jobs-, export- and app-test files (52 tests)
+were run with every in-memory store redirected to it by a scratch pytest plugin
+(not in the repo): all passed, and querying the container showed the tables and
+rows really were there (JSON columns round-trip, landscape versioning works).
+(2) The real local `landscape.db` (200 papers, 30 extractions, 2 landscapes, 3
+stage outputs) was copied in with a scratch script and the actual app was run
+against it with `DATABASE_URL=postgres://...` (also exercising the URL rewrite):
+saved RAG v1/v2 listed and rendered with the graph, total spend read $0.0176,
+and **Refresh topic clicked in the browser ran the background-thread pipeline
+against Postgres**, saved v3 (83 edges) at $0.0000 with v1/v2 kept, and the UI
+jumped to it. Not verified: a *hosted* Postgres (Neon/Supabase: TLS
+`sslmode=require`, pooler/idle-connection behaviour, network latency),
+Community Cloud itself, a refresh that finds genuinely new papers, and a run
+from an empty database on Postgres. The full test suite still runs on SQLite
+only; the Postgres check was manual and is not in CI.
 
 **Known consequences:** the disk cache (`.cache/`) is lost on restart, so a
 restarted cloud app re-pays for calls it had cached; landscapes already in the

@@ -205,9 +205,9 @@ Every "decide the simplest thing" call is written down, with the evidence, in
   (an absent claim is trivially supported).
 - Ratings are never invalidated: after editing the re-rank prompt or model,
   old ratings for a saved topic are still reused.
-- A hard-killed run leaves its `running` row behind. Postgres support is
-  written but untested (drivers and URL handling are in place; see M7 in
-  DECISIONS.md). Not deployed yet.
+- A hard-killed run leaves its `running` row behind. Postgres was verified
+  locally against a Docker container (not in CI) but not against a hosted
+  provider; see M7 in DECISIONS.md. Not deployed yet.
 
 ## Deploying to Streamlit Community Cloud
 
