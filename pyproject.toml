@@ -18,6 +18,8 @@ dependencies = [
     "streamlit>=1.39",
     "pyyaml>=6.0",
     "click>=8.1",
+    "streamlit-agraph>=0.0.45",
+    "psycopg[binary]>=3.3.6",
 ]
 
 [project.scripts]

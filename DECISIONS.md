@@ -990,6 +990,74 @@ workflow is green on GitHub is unverified until the M6 commit is pushed. The
 README CI badge points at that workflow and will only render for people who can
 see the repo.
 
+## M7 - Citation graph (deployment: see the end of this section)
+
+**`streamlit-agraph` (new dependency), not `pyvis`.** Spec section 8 allows
+either. `pyvis` renders a static HTML page in an iframe; `streamlit-agraph` is a
+Streamlit component that returns the clicked node id to Python, which is what
+lets a click show that paper's card under the graph. Cost: it drags in
+`networkx` and `rdflib`, and the package hasn't been released since 2023 (it works
+with the installed Streamlit 1.64; if a future Streamlit breaks it, `pyvis`
+is the fallback and the click-to-card feature would go).
+
+**Graph data is built in `graph.py`, without Streamlit** (`build_graph()`), so it
+is unit-tested; `app/streamlit_app.py` only turns it into agraph nodes/edges.
+Nodes are the landscape's papers, coloured by theme (a fixed 7-colour palette,
+one per possible theme; more themes than colours would reuse colours). Size is
+log citation count scaled to that landscape's own min/max. Edges are only the
+landscape's saved citation links (`Landscape.edges`, from S2 reference data), with
+unknown endpoints, self-links and duplicates dropped. A paper in two themes is
+one node in its first theme; a paper in none is grey ("No theme").
+
+**When there are no edges the graph is not drawn**, just a note explaining why
+(S2 is often rate-limited and a refresh can fill the links in), because a cloud
+of unconnected dots says nothing. Papers with no link to another selected paper
+are counted under the graph rather than hidden.
+
+**Labels are light text with a dark outline**, chosen after the first live look:
+the default dark-grey labels were unreadable on Streamlit's dark theme. That
+reads on both themes but was only checked visually on the dark one.
+
+**Live-verified 2026-09-25** in a browser against the saved RAG v2 landscape
+($0 spend): 30 nodes in 3 theme colours, 83 arrows, legend, hover tooltips, the
+"4 papers have no citation link" note, and clicking a node shows its paper card.
+Not verified: the light theme, phone-width layout, or a landscape with many
+themes. `AppTest` can't render the custom component, so the app tests only cover
+the surrounding section (legend, counts, the no-links message); the graph itself
+was checked by hand. The layout is 700 px wide inside the app's centred column.
+
+### M7 deployment: private full app on Community Cloud (prepared, not deployed)
+
+**Decision (the user's): deploy the full app privately**, not a read-only demo.
+A public URL holding the OpenAI key would let anyone spend the $10 budget, so
+the app must be viewer-restricted to the owner's account; nothing in the code
+enforces that, it is a sharing setting on Community Cloud. The alternative
+offered and declined: a public read-only demo mode with a committed snapshot.
+
+**What was prepared** (no deployment was performed; that needs the user's
+GitHub/Streamlit accounts and secrets): `psycopg[binary]` (psycopg 3) is now a
+dependency; `Settings` rewrites a plain `postgres://` or `postgresql://`
+`DATABASE_URL` to `postgresql+psycopg://` (SQLAlchemy would otherwise pick
+psycopg2, which isn't installed) and leaves URLs that name a driver alone;
+non-SQLite engines use `pool_pre_ping=True` because hosted Postgres drops idle
+connections and a long-lived Streamlit server would hit dead ones;
+`.streamlit/secrets.toml.example` and a README checklist. Streamlit exposes
+top-level secrets as environment variables, so `Settings` needed no
+Streamlit-specific code (this is documented Streamlit behaviour that was not
+run here).
+
+**Postgres is still untested against a real server.** Only the URL rewrite and
+the engine options are unit-tested (no connection made). Docker Desktop's
+daemon was not running and I did not start it or use the locally installed
+PostgreSQL server; the JSON columns and `Store` queries have only ever run on
+SQLite. Verify with a throwaway container before relying on it.
+
+**Known consequences:** the disk cache (`.cache/`) is lost on restart, so a
+restarted cloud app re-pays for calls it had cached; landscapes already in the
+local `landscape.db` are not migrated (no copy tool exists; pointing the local
+`DATABASE_URL` at the same Postgres shares data from then on); the existing
+"no migrations" rule (M5) applies to the cloud DB too.
+
 ## Pending (deferred to their milestone)
 
 - ~~Explicit OpenAI request timeout~~ — done, see "OpenAI request timeout" below.

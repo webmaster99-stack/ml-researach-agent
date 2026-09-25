@@ -26,6 +26,10 @@ def _find_repo_root() -> Path:
 
 REPO_ROOT = _find_repo_root()
 _SQLITE_PREFIX = "sqlite:///"
+# Hosted Postgres providers hand out `postgres://` or `postgresql://` URLs, which
+# SQLAlchemy would send to psycopg2; the project depends on psycopg 3 instead.
+_POSTGRES_DRIVER = "postgresql+psycopg://"
+_POSTGRES_PREFIXES = ("postgres://", "postgresql://")
 
 
 class ModelPrices(BaseModel):
@@ -115,12 +119,16 @@ class Settings(BaseSettings):
 
     @field_validator("database_url")
     @classmethod
-    def _anchor_relative_sqlite_path(cls, url: str) -> str:
+    def _normalize_database_url(cls, url: str) -> str:
         """Resolve a *relative* sqlite file path against the repo root, so the
         DB doesn't move with the cwd. Applies to values from `.env` too (the
         `.env.example` default is `sqlite:///./landscape.db`), not just the
-        code default. Absolute paths, `:memory:` and non-sqlite URLs (e.g.
-        Postgres) are left untouched."""
+        code default. Absolute paths and `:memory:` are left untouched. A plain
+        `postgres://` / `postgresql://` URL is pointed at the psycopg 3 driver;
+        any other URL (e.g. one that already names a driver) is left alone."""
+        for prefix in _POSTGRES_PREFIXES:
+            if url.startswith(prefix):
+                return _POSTGRES_DRIVER + url[len(prefix) :]
         if not url.startswith(_SQLITE_PREFIX):
             return url
         raw = url[len(_SQLITE_PREFIX) :]

@@ -58,8 +58,15 @@ def test_default_database_url_is_anchored_when_env_does_not_set_it(tmp_path, mon
 
 def test_absolute_memory_and_non_sqlite_database_urls_are_left_alone(tmp_path):
     absolute = f"sqlite:///{(tmp_path / 'x.db').as_posix()}"
-    for url in (absolute, "sqlite:///:memory:", "postgresql://user:pw@host:5432/db"):
+    driver_url = "postgresql+psycopg2://user:pw@host:5432/db"
+    for url in (absolute, "sqlite:///:memory:", driver_url):
         assert Settings(database_url=url).database_url == url
+
+
+def test_plain_postgres_urls_are_pointed_at_the_psycopg_3_driver():
+    for scheme in ("postgres", "postgresql"):
+        url = Settings(database_url=f"{scheme}://u:pw@host:5432/db?sslmode=require").database_url
+        assert url == "postgresql+psycopg://u:pw@host:5432/db?sslmode=require"
 
 
 def test_default_cache_dir_is_under_the_repo_root_regardless_of_cwd(tmp_path, monkeypatch):

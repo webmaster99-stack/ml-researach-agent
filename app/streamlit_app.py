@@ -4,19 +4,23 @@
 
 Sidebar: total spend, a "New topic" form, and every saved landscape (topic,
 date, version). Main area: a live run view while a pipeline run is in
-progress, otherwise the selected landscape. Runs happen in a background
-thread (`landscape.jobs`), so the UI stays responsive.
+progress, otherwise the selected landscape (overview, reading path, themes,
+interactive citation graph). Runs happen in a background thread
+(`landscape.jobs`), so the UI stays responsive.
 """
 
+import html
 from datetime import UTC, datetime
 
 import streamlit as st
+from streamlit_agraph import Config, Edge, Node, agraph
 
 from landscape.config import settings
 from landscape.db import SavedLandscape, Store, get_store
 from landscape.export import reading_path_by_track, render_markdown, slugify
+from landscape.graph import build_graph
 from landscape.jobs import JobBusyError, JobManager, JobSnapshot
-from landscape.models import Extraction, Paper, Run
+from landscape.models import Extraction, Landscape, Paper, Run
 from landscape.pipeline.rank import recent_cutoff_year
 from landscape.pipeline.run import STAGES
 
@@ -185,6 +189,66 @@ def render_landscape(saved: SavedLandscape, jobs: JobManager) -> None:
             st.markdown(theme.description)
             for paper_id in theme.paper_ids:
                 paper_card(papers[paper_id], extractions[paper_id], roles.get(paper_id))
+
+    render_citation_graph(landscape, papers, extractions, roles)
+
+
+def render_citation_graph(
+    landscape: Landscape,
+    papers: dict[str, Paper],
+    extractions: dict[str, Extraction],
+    roles: dict[str, str],
+) -> None:
+    """Interactive citation graph (spec §8 stretch): papers coloured by theme,
+    arrows from a citing paper to the paper it cites. Clicking a node shows
+    that paper's card underneath."""
+    st.header("Citation graph")
+    graph = build_graph(landscape, papers)
+    if not graph.edges:
+        st.caption(
+            "No citation links were saved for this landscape, so there is nothing to draw. "
+            "They come from Semantic Scholar's reference data, which is sometimes "
+            "rate-limited; Refresh topic can fill them in."
+        )
+        return
+
+    st.caption(
+        f"{len(graph.nodes)} papers, {len(graph.edges)} citation links. Arrows point from a "
+        "paper to a paper it cites; bigger nodes have more citations overall. "
+        "Click a paper to see its card."
+    )
+    st.markdown(
+        "&emsp;".join(
+            f'<span style="color:{color}">●</span> {html.escape(name)}'
+            for name, color in graph.legend
+        ),
+        unsafe_allow_html=True,
+    )
+    clicked = agraph(
+        nodes=[
+            Node(
+                id=n.id,
+                label=n.label,
+                title=n.tooltip,
+                color=n.color,
+                size=n.size,
+                # Light text with a dark outline reads on both Streamlit themes.
+                font={"size": 12, "color": "#F0F0F0", "strokeWidth": 3, "strokeColor": "#222222"},
+            )
+            for n in graph.nodes
+        ],
+        edges=[
+            Edge(source=citing, target=cited, color="#B0B0B0", width=1)
+            for citing, cited in graph.edges
+        ],
+        config=Config(width=700, height=520, directed=True, physics=True),
+    )
+    if graph.isolated_count:
+        st.caption(
+            f"{graph.isolated_count} papers have no citation link to another selected paper."
+        )
+    if clicked in papers:
+        paper_card(papers[clicked], extractions[clicked], roles.get(clicked))
 
 
 # --- page -------------------------------------------------------------------

@@ -156,7 +156,9 @@ def _chunks(items: list[str]) -> list[list[str]]:
 
 def make_engine(url: str) -> Engine:
     if not url.startswith("sqlite"):
-        return create_engine(url)
+        # pre_ping: hosted Postgres (Neon, Supabase, ...) closes idle connections,
+        # and a long-lived Streamlit server would otherwise hit a dead one.
+        return create_engine(url, pool_pre_ping=True)
     # The pipeline runs in a background thread while the UI reads, so the
     # connection must be usable across threads, and a writer briefly holding
     # the file lock should make a reader wait rather than error.

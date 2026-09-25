@@ -297,3 +297,12 @@ def test_store_can_be_used_from_a_background_thread(tmp_path):
 
     assert not errors
     assert "arxiv:7" in store.load_papers(["arxiv:7"])
+
+
+def test_postgres_engine_pre_pings_connections_without_connecting():
+    from landscape.db import make_engine
+
+    engine = make_engine("postgresql+psycopg://u:pw@localhost:5432/db")  # lazy: no connection made
+
+    assert engine.dialect.driver == "psycopg"
+    assert engine.pool._pre_ping is True

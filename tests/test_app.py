@@ -142,7 +142,7 @@ def test_shows_the_latest_landscape_with_overview_reading_path_and_themes(store)
     assert at.main.title[0].value == "RAG"
     markdown = all_markdown(at)
     assert "A field overview." in markdown
-    assert [h.value for h in at.main.header] == ["Reading path", "Themes"]
+    assert [h.value for h in at.main.header] == ["Reading path", "Themes", "Citation graph"]
     assert [s.value for s in at.main.subheader] == ["Foundations", "Recent"]  # grouped by track
     labels = [e.label for e in at.expander]
     assert labels == [
@@ -162,6 +162,28 @@ def test_shows_the_latest_landscape_with_overview_reading_path_and_themes(store)
     assert (
         "Version 1" in at.main.caption[0].value and "$0.0512 to build" in at.main.caption[0].value
     )
+
+
+def test_citation_graph_section_has_a_legend_and_link_count(store):
+    seed(store)
+
+    at = new_app().run()
+
+    assert not at.exception
+    assert any("2 papers, 1 citation links" in c.value for c in at.main.caption)
+    legend = next(m.value for m in at.markdown if "Retrieval" in m.value and "color:" in m.value)
+    assert "●" in legend
+    assert not any("no citation link" in c.value.lower() for c in at.main.caption)
+
+
+def test_citation_graph_explains_itself_when_no_links_were_saved(store):
+    saved = seed(store)
+    store.save_landscape(saved.model_copy(update={"id": None, "edges": []}))
+
+    at = new_app().run()
+
+    assert not at.exception
+    assert any("No citation links were saved" in c.value for c in at.main.caption)
 
 
 def test_buttons_offer_refresh_and_export(store):
