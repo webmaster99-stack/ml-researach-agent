@@ -249,12 +249,25 @@ replayed from the disk cache, so it proved nothing. A peft-only run against an
 empty cache directory (fully cold, keyed S2 at the new spacing, no warnings,
 $0.0156, 304s) gave **candidate 78% (7/9), selected 44% (4/9)**. So the
 documented 44% selected recall holds, the 33% was a degraded cached run, and
-candidate recall improved from 67% to 78% (README updated). Found: LoRA,
+candidate recall was 78% in that run. Found: LoRA,
 AdaLoRA, QLoRA, DoRA. Missed: `arxiv:1902.00751`, `2012.13255`, `2101.00190`,
 `2104.08691`, `2205.05638`. rag (50/40%) and diffusion (60/60%) were only
-replayed from cache, not re-measured. **The shared `.cache/` still holds the
-degraded peft ranking**, so a plain `landscape eval` keeps reporting 33% for
-peft until those entries are cleared or the query changes.
+replayed from cache, not re-measured.
+
+*Cache cleanup and the 78% vs 67% question (2026-09-26).* The shared `.cache/`
+still held the degraded peft ranking, so I moved 12 peft entries to a
+quarantine folder (not deleted): the 10 written by the degraded first re-run
+(6 re-rank outputs, 2 S2 batches, 2 embedding batches) and 2 arxiv search
+entries cached on 09-22 with 30 results each, where current code returns 50/55
+because they predate the `ti:` title search. The S2/OpenAlex search entries
+were left alone (they differ from the cold run by a paper or two of ordinary
+live variation). A plain `landscape eval` afterwards gave **candidate 67%,
+selected 44%** ($0.0142, 215s), so selected recall is confirmed, but the cold
+run's 78% candidate recall did **not** reproduce: it depended on that run's
+live S2/OpenAlex results containing one more gold paper. Treat peft candidate
+recall as 67-78% (about one paper of run-to-run variation), not an improvement
+from the S2 fix. The README states the range. Not checked: which gold paper
+differs, or whether rag/diffusion arxiv entries are also pre-`ti:`.
 
 The original note follows. M0's `.env.example` already noted a keyed request "raises
 Semantic Scholar's rate limit far above the unauthenticated ~1 req/sec";
