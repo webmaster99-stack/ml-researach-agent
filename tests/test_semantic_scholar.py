@@ -224,4 +224,24 @@ def test_batch_propagates_non_400_errors_without_bisecting(tmp_path):
             raised = True
 
     assert raised
-    assert len(calls) == 3  # get_with_retry retries a 500 up to 3 attempts, no bisection
+    assert len(calls) == 5  # S2 retries a 500 up to 5 attempts, no bisection
+
+
+def test_search_backs_off_longer_on_429_than_the_default(tmp_path):
+    from unittest.mock import patch
+
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if len(calls) < 4:
+            return httpx.Response(429, json={"message": "Too Many Requests"})
+        return httpx.Response(200, json={"data": []})
+
+    client = make_client(tmp_path, handler)
+
+    with patch("landscape.sources._http.time.sleep") as sleep:
+        client.search("rag")
+
+    assert len(calls) == 4  # survives three 429s, which the 3-attempt default would not
+    assert [c.args[0] for c in sleep.call_args_list] == [2.0, 4.0, 8.0]

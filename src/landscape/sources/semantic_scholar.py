@@ -20,6 +20,10 @@ BASE_URL = "https://api.semanticscholar.org/graph/v1"
 
 logger = logging.getLogger(__name__)
 
+# S2's 429s clear on a scale of seconds, not the helper's default ~3s total
+# (observed live with a valid key, 2026-09-26): 2+4+8+16 = 30s across 5 attempts.
+_RETRY = {"attempts": 5, "initial_delay": 2.0}
+
 SEARCH_FIELDS = (
     "title,abstract,year,venue,authors,citationCount,influentialCitationCount,externalIds"
 )
@@ -133,6 +137,7 @@ class SemanticScholarClient:
             "GET",
             f"{BASE_URL}/paper/search",
             params={"query": query, "limit": limit, "fields": SEARCH_FIELDS},
+            **_RETRY,
         )
         data = response.json().get("data") or []
         papers = [paper for item in data if (paper := to_paper(item)) is not None]
@@ -187,6 +192,7 @@ class SemanticScholarClient:
                 f"{BASE_URL}/paper/batch",
                 params={"fields": BATCH_FIELDS},
                 json={"ids": chunk},
+                **_RETRY,
             )
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code != 400:

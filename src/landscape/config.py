@@ -112,7 +112,7 @@ class Settings(BaseSettings):
     # --- rate limits (spec §5.2) ---
     arxiv_min_seconds_between_requests: float = 3.0
     s2_unauthenticated_requests_per_second: float = 1.0
-    s2_authenticated_min_seconds_between_requests: float = 0.15
+    s2_authenticated_min_seconds_between_requests: float = 1.1  # S2 keys: ~1 req/s
     openalex_min_seconds_between_requests: float = 0.1
 
     prices: ModelPrices = Field(default_factory=ModelPrices)
