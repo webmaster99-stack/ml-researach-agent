@@ -1,4 +1,4 @@
-Extract structured information from this paper's abstract only. Do not use outside knowledge about the paper. If the abstract does not state something, write exactly "Not stated in abstract" for that field — never invent results or numbers.
+Extract structured information from this paper's abstract only. Do not use outside knowledge about the paper. The full abstract is provided below, so fill each field from it whenever it says something relevant. Only if the abstract truly does not cover a field, write exactly "Not stated in abstract" for that field — never invent results or numbers.
 
 Title: {title}
 

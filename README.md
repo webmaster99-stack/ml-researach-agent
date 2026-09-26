@@ -204,10 +204,11 @@ Every "decide the simplest thing" call is written down, with the evidence, in
 - Selected-stage recall is below the 70% target (see above).
 - Theme quality varies: clustering sometimes produces a few large, loosely
   named themes (RAG got 3, one of them 22 papers).
-- The extraction model occasionally over-applies the "not stated" rule: in the
-  saved RAG landscape, 1 of 30 papers has all four fields set to "Not stated in
-  abstract" despite a full abstract. The grounding judge can't catch this
-  (an absent claim is trivially supported).
+- The extraction model occasionally over-applies the "not stated" rule. An
+  extraction with all four fields "Not stated in abstract" despite a full
+  abstract is retried once and, if already saved, redone on the next run; a
+  *partial* over-application (e.g. only `results`) is not detected, and the
+  grounding judge can't catch it (an absent claim is trivially supported).
 - Ratings are never invalidated: after editing the re-rank prompt or model,
   old ratings for a saved topic are still reused.
 - A hard-killed run leaves its `running` row behind.

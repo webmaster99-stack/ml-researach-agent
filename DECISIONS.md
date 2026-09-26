@@ -983,6 +983,26 @@ count all-"Not stated" extractions across every saved paper and, if it recurs,
 add a retry or a prompt line that says the abstract is provided and fields
 should be filled from it.
 
+**Fixed 2026-09-26: all-"Not stated" extractions.** Counted first, as the note
+above suggested: 1 of 30 saved extractions (the same `arxiv:2502.11371`), so
+still a rare, single-paper failure. Three changes, in `pipeline/extract.py` and
+`prompts/extract.md`: (1) the prompt now says the full abstract is provided and
+fields should be filled from it, "Not stated" only for a field it truly doesn't
+cover; (2) if a paper with an abstract of at least 200 characters still comes
+back with all four prose fields "Not stated in abstract" (case/trailing-period
+insensitive), `extract_paper` retries once with a nudge appended to the user
+prompt (a different prompt, so not a cache replay), and keeps the result with a
+logged warning rather than failing the run if the retry is also empty; (3)
+`extract_papers` no longer reuses a *saved* all-"Not stated" extraction for
+such a paper, so old bad rows heal on the next run/refresh with no manual DB
+edit. Live check: re-extracting `arxiv:2502.11371` now gives real
+problem/method/results ($0.0012). The saved Supabase row is not rewritten by
+this fix; it is replaced the next time that topic is refreshed. Trade-offs:
+editing `extract.md` changes every extraction cache key, so `landscape eval
+--grounding` and any paper not already saved will be re-extracted once
+(nano-tier, cents); only the all-four case is detected, not a single field
+wrongly set to "Not stated".
+
 **Remote CI was not observed at the time of M6 (see the 2026-09-26 update in M7: it is green).** Locally the same three CI steps pass (ruff
 check, ruff format --check, `pytest --cov` with the floor), but the GitHub repo
 isn't publicly readable and `gh` isn't installed here, so whether the pushed
