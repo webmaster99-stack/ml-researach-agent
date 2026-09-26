@@ -121,7 +121,7 @@ each stage:
 | Topic | Candidate-stage recall | Selected-stage recall | Grounding spot-check |
 |---|---|---|---|
 | RAG | 50% | 40% | 90% (9/10) |
-| LoRA / PEFT | 67% | 44% | 90% (9/10) |
+| LoRA / PEFT | 78% | 44% | 90% (9/10) |
 | Diffusion models | 60% | 60% | 90% (9/10) |
 
 **The spec's 70% selected-stage target was not met.** Recall roughly doubled
@@ -129,7 +129,8 @@ over the milestone (aggregate ~28% to ~48%) after three diagnosed retrieval
 fixes and a citation-aware pre-filter, but the remaining misses are papers
 retrieval never finds (for example RETRO, Atlas and HyDE for RAG; Adapters,
 Prompt Tuning and Intrinsic Dimensionality for PEFT), which no ranking change
-can fix. Closing the gap would need a larger query budget or a seed list, not
+can fix. (PEFT's candidate recall was re-measured cold with a working
+Semantic Scholar key: 78%, up from 67%; RAG and diffusion are unchanged.) Closing the gap would need a larger query budget or a seed list, not
 another generic-pipeline tweak; the reasoning is in `DECISIONS.md`.
 
 The grounding check samples 10 extractions per topic (fixed seed) and asks a

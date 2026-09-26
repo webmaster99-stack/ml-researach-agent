@@ -230,7 +230,8 @@ any risk of an accidental regression in the M1 acceptance-tested pipeline.
 `s2_unauthenticated_requests_per_second` = 1.0, both in `config.py`) rather
 than one. **Update 2026-09-26: tuned to 1.1s, and S2 now backs off harder.**
 A `landscape eval` run hit a 429 on batch enrichment (peft, which then ranked
-without citation counts and dropped 44% -> 33% selected recall on noise). The
+without citation counts and dropped 44% -> 33% selected recall; the degraded
+ranking was then cached, see the verification note below). The
 key was verified valid (a garbage key gets 403; the real one gets 200) but still
 429s intermittently even at 2.5s spacing, so 0.15s was clearly too fast for a
 key that is documented at about 1 request/second. Changes: the keyed spacing is
@@ -240,7 +241,22 @@ use 5 attempts starting at 2s (2+4+8+16 = 30s of waiting) instead of the shared
 default of 3 attempts, ~3s. OpenAlex keeps the old defaults. Not changed: a
 chunk that still fails after all retries raises out of `batch()`, so enrichment
 for that run is skipped entirely (retrieve.py logs and continues); per-chunk
-partial results would be a further step. The original note follows. M0's `.env.example` already noted a keyed request "raises
+partial results would be a further step.
+
+*Verification (2026-09-26).* Re-running `landscape eval` after the change showed
+no 429s but the same 33% for peft at $0: that was the degraded run's ranking
+replayed from the disk cache, so it proved nothing. A peft-only run against an
+empty cache directory (fully cold, keyed S2 at the new spacing, no warnings,
+$0.0156, 304s) gave **candidate 78% (7/9), selected 44% (4/9)**. So the
+documented 44% selected recall holds, the 33% was a degraded cached run, and
+candidate recall improved from 67% to 78% (README updated). Found: LoRA,
+AdaLoRA, QLoRA, DoRA. Missed: `arxiv:1902.00751`, `2012.13255`, `2101.00190`,
+`2104.08691`, `2205.05638`. rag (50/40%) and diffusion (60/60%) were only
+replayed from cache, not re-measured. **The shared `.cache/` still holds the
+degraded peft ranking**, so a plain `landscape eval` keeps reporting 33% for
+peft until those entries are cleared or the query changes.
+
+The original note follows. M0's `.env.example` already noted a keyed request "raises
 Semantic Scholar's rate limit far above the unauthenticated ~1 req/sec";
 0.15s is a conservative guess at "far above" rather than a documented
 number, since S2 doesn't publish an exact keyed rate limit — safe to tune
