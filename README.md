@@ -218,6 +218,8 @@ publicly. Checklist:
 1. Push the repo to GitHub (Community Cloud can read a private repo you authorize).
 2. Create a free hosted Postgres (Neon, Supabase, ...) and copy its connection URL.
    SQLite is not an option there: the app's disk is wiped on restart.
+   **On Supabase use the "Session pooler" connection string, not "Direct
+   connection"**: the direct host is IPv6-only and Community Cloud can't reach it.
 3. In Community Cloud choose *New app*, main file `app/streamlit_app.py`.
    Dependencies come from `pyproject.toml` / `uv.lock`.
 4. In the app's *Settings -> Secrets* paste the keys from

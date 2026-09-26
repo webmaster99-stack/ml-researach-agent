@@ -1064,6 +1064,18 @@ Community Cloud itself, a refresh that finds genuinely new papers, and a run
 from an empty database on Postgres. The full test suite still runs on SQLite
 only; the Postgres check was manual and is not in CI.
 
+**First real deploy (2026-09-26) failed on Supabase's direct host.** The app
+started, read `DATABASE_URL` from Community Cloud secrets and used psycopg (so the
+URL rewrite worked), then died in `Store()` with `failed to resolve host
+'db.<ref>.supabase.co': No address associated with hostname`. A DNS lookup
+showed the host has only an AAAA record: Supabase's direct connection is
+IPv6-only (IPv4 is a paid add-on) and Community Cloud has no IPv6. Fix: use the
+*Session pooler* URL (`aws-0-<region>.pooler.supabase.com:5432`, user
+`postgres.<ref>`). Session mode, not Transaction mode (6543): transaction pooling
+breaks psycopg 3's server-side prepared statements unless
+`prepare_threshold=None` is set, which the code does not do. Not yet confirmed
+working after the switch. The local Docker check could never have caught this.
+
 **Known consequences:** the disk cache (`.cache/`) is lost on restart, so a
 restarted cloud app re-pays for calls it had cached; landscapes already in the
 local `landscape.db` are not migrated (no copy tool exists; pointing the local
