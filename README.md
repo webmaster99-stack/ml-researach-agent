@@ -32,6 +32,11 @@ $10 total OpenAI budget.
 |---|---|
 | ![Paper card](docs/img/paper-card.png) | ![Theme](docs/img/themes.png) |
 
+The interactive citation graph (RAG landscape: 30 papers, 83 real citation
+links; hover for details, click a node for its card):
+
+![Citation graph](docs/img/citation-graph.png)
+
 ## How it works
 
 A fixed, sequential pipeline of plain functions. There is deliberately **no
@@ -205,15 +210,17 @@ Every "decide the simplest thing" call is written down, with the evidence, in
   (an absent claim is trivially supported).
 - Ratings are never invalidated: after editing the re-rank prompt or model,
   old ratings for a saved topic are still reused.
-- A hard-killed run leaves its `running` row behind. Postgres was verified
-  locally against a Docker container (not in CI) but not against a hosted
-  provider; see M7 in DECISIONS.md. Not deployed yet.
+- A hard-killed run leaves its `running` row behind.
+- Postgres is verified by hand (a local Docker container, and the Supabase
+  database the deployed app uses), not in CI, which runs SQLite only.
+- The deployed app is private (invite-only) because it can spend the OpenAI
+  budget; there is no public demo.
 
 ## Deploying to Streamlit Community Cloud
 
-The app is set up to run there, but it holds your OpenAI key and can spend
-it, so **deploy it private** (share it only with your own account) rather than
-publicly. Checklist:
+The app runs there (deployed 2026-09-26, invite-only, backed by a Supabase
+Postgres). It holds your OpenAI key and can spend it, so **deploy it private**
+rather than publicly. Checklist:
 
 1. Push the repo to GitHub (Community Cloud can read a private repo you authorize).
 2. Create a free hosted Postgres (Neon, Supabase, ...) and copy its connection URL.
@@ -224,12 +231,14 @@ publicly. Checklist:
    Dependencies come from `pyproject.toml` / `uv.lock`.
 4. In the app's *Settings -> Secrets* paste the keys from
    `.streamlit/secrets.toml.example` with real values, including `DATABASE_URL`.
-5. Restrict who can view the app to your own account in its sharing settings.
+5. In its sharing settings, restrict viewing to the people you invite by email.
 
 The disk cache (`.cache/`) is also ephemeral, so a restarted app re-pays for
 any LLM/HTTP call it made before. Saved landscapes live in Postgres and are
-unaffected. Landscapes built locally are not copied to the cloud database:
-point your local `DATABASE_URL` at the same Postgres if you want one shared set.
+unaffected. Landscapes built locally are not copied to the cloud database
+automatically (there is no copy tool; the first set was moved with a one-off
+script). Pointing your local `DATABASE_URL` at the same Postgres shares one set,
+and then local runs and the cloud app write to the same database.
 
 ## Development
 

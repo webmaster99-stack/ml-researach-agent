@@ -983,7 +983,7 @@ count all-"Not stated" extractions across every saved paper and, if it recurs,
 add a retry or a prompt line that says the abstract is provided and fields
 should be filled from it.
 
-**Remote CI was not observed.** Locally the same three CI steps pass (ruff
+**Remote CI was not observed at the time of M6 (see the 2026-09-26 update in M7: it is green).** Locally the same three CI steps pass (ruff
 check, ruff format --check, `pytest --cov` with the floor), but the GitHub repo
 isn't publicly readable and `gh` isn't installed here, so whether the pushed
 workflow is green on GitHub is unverified until the M6 commit is pushed. The
@@ -1075,6 +1075,31 @@ IPv6-only (IPv4 is a paid add-on) and Community Cloud has no IPv6. Fix: use the
 breaks psycopg 3's server-side prepared statements unless
 `prepare_threshold=None` is set, which the code does not do. Not yet confirmed
 working after the switch. The local Docker check could never have caught this.
+
+**Resolved and deployed (2026-09-26).** After switching to the Supabase Session
+pooler URL (host `aws-1-eu-west-1.pooler.supabase.com:5432`, user
+`postgres.<ref>`), the user confirmed the app works on Community Cloud. Sharing
+is set to invite-only by email (the user's statement; not checked by me).
+The local landscapes (200 papers, 30 extractions, 2 landscapes, 2 runs, 3 stage
+outputs) were copied into the empty Supabase tables with a one-off scratch
+script (single transaction, refused to run if any target table had rows, never
+dropped anything); counts matched, and `Store` loaded RAG v2 with its 83 edges
+from the hosted DB. Consequence: the local `.env` `DATABASE_URL` now points at
+Supabase, so local runs and the cloud app share one database. The graph was also
+screenshotted in the *light* theme (`docs/img/citation-graph.png`), where the
+outlined labels stay readable, which closes the "only checked on dark" gap
+above; phone width and many-theme landscapes are still unchecked.
+
+**Remote CI observed green (2026-09-26).** Installed `gh` and listed the
+workflow runs: all 8 pushes since M2 succeeded (20-39 s each), including the M6,
+M7, deploy and docs commits. The latest run (`Document Supabase IPv6-only direct
+host...`) ran ruff check, ruff format --check and `pytest -q --cov`: 207 passed,
+coverage 99.12% against the 95% floor. Annotations, none failing: Node.js 20
+deprecation for `actions/checkout@v4` / `astral-sh/setup-uv@v4` (forced to Node 24
+for now; bump the action versions eventually), a failed uv cache save/restore
+caused by a GitHub cache-service outage at the time (the run just went uncached),
+and a notice that `ubuntu-latest` moves to Ubuntu 26 on 2026-10-19 (untested on
+that image). CI runs SQLite only, so the Postgres checks above are still manual.
 
 **Known consequences:** the disk cache (`.cache/`) is lost on restart, so a
 restarted cloud app re-pays for calls it had cached; landscapes already in the
