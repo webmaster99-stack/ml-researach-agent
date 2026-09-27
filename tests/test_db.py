@@ -2,9 +2,10 @@ import threading
 from datetime import UTC, datetime
 
 import pytest
+from sqlmodel import Session, select
 
 from landscape.config import settings
-from landscape.db import Store, topic_key
+from landscape.db import RunRow, Store, topic_key
 from landscape.models import (
     Extraction,
     Landscape,
@@ -239,6 +240,33 @@ def test_save_run_inserts_then_updates_the_same_row(store):
     assert (updated.status, updated.cost_usd) == ("completed", 0.04)
     assert updated.finished_at is not None and updated.finished_at.tzinfo is not None
     assert store.total_spend() == pytest.approx(0.04)
+
+
+def test_reopening_the_store_fails_a_run_left_running_by_a_killed_process(tmp_path):
+    db_url = f"sqlite:///{tmp_path / 'landscape.db'}"
+    first = Store(db_url)
+    running = first.save_run(
+        Run(topic="RAG", status="running", stage="rank", started_at=datetime.now(UTC))
+    )
+    finished = first.save_run(
+        Run(
+            topic="PEFT",
+            status="completed",
+            stage="synthesize",
+            started_at=datetime.now(UTC),
+            finished_at=datetime.now(UTC),
+        )
+    )
+
+    reopened = Store(db_url)  # simulates the process restarting
+
+    with Session(reopened.engine) as session:
+        rows = {row.id: row for row in session.exec(select(RunRow)).all()}
+    assert rows[running.id].status == "failed"
+    assert rows[running.id].finished_at is not None
+    assert "killed" in rows[running.id].error.lower()
+    assert rows[finished.id].status == "completed"  # untouched
+    assert rows[finished.id].error is None
 
 
 def test_total_spend_sums_every_run_including_failed_ones(store):

@@ -215,9 +215,6 @@ Every "decide the simplest thing" call is written down, with the evidence, in
   abstract is retried once and, if already saved, redone on the next run; a
   *partial* over-application (e.g. only `results`) is not detected, and the
   grounding judge can't catch it (an absent claim is trivially supported).
-- Ratings are never invalidated: after editing the re-rank prompt or model,
-  old ratings for a saved topic are still reused.
-- A hard-killed run leaves its `running` row behind.
 - Postgres is verified by hand (a local Docker container, and the Supabase
   database the deployed app uses), not in CI, which runs SQLite only.
 - The deployed app is private (invite-only) because it can spend the OpenAI

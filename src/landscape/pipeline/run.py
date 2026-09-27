@@ -22,7 +22,7 @@ from landscape.llm import LLMClient
 from landscape.models import Extraction, Landscape, Paper, RankedPaper, Run
 from landscape.pipeline.expand import expand_queries
 from landscape.pipeline.extract import extract_papers
-from landscape.pipeline.rank import Rating, rank
+from landscape.pipeline.rank import Rating, rank, rating_version
 from landscape.pipeline.retrieve import retrieve_candidates
 from landscape.pipeline.synthesize import synthesize_landscape
 from landscape.sources.arxiv import ArxivClient
@@ -108,9 +108,13 @@ def _saved_stage(store: Store | None, topic: str, stage: str) -> dict[str, Any]:
 
 
 def _known_ratings(store: Store | None, topic: str) -> dict[str, Rating]:
-    """Ratings from the topic's previous rank stage, for reuse (spec §5.6)."""
+    """Ratings from the topic's previous rank stage, for reuse (spec §5.6) —
+    but only if they were produced by the re-rank prompt/model this run is
+    still using. A changed prompt or model can rate the same paper
+    differently, so a version mismatch discards all of them rather than
+    silently mixing old and new ratings (see DECISIONS.md)."""
     payload = store.load_stage(topic, "rank") if store is not None else None
-    if not payload:
+    if not payload or payload.get("rating_version") != rating_version():
         return {}
     return {
         d["paper_id"]: Rating(
@@ -232,6 +236,7 @@ def _run_stages(
                     # Only the selected papers' vectors: that's all synthesis
                     # clusters, and every candidate's would be megabytes.
                     "embeddings": {p.paper_id: embeddings[p.paper_id] for p in selected},
+                    "rating_version": rating_version(),
                 },
                 run_id,
             )

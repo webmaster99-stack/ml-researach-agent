@@ -1211,9 +1211,53 @@ local `landscape.db` are not migrated (no copy tool exists; pointing the local
 `DATABASE_URL` at the same Postgres shares data from then on); the existing
 "no migrations" rule (M5) applies to the cloud DB too.
 
+## Ratings invalidation and stale-run cleanup (2026-09-27)
+
+Two items named in "Pending" since M5, fixed post-deployment (no milestone of
+their own — small, self-contained bug fixes rather than new scope).
+
+**Ratings invalidation.** `_known_ratings()` (`pipeline/run.py`) used to reuse
+every saved rating for a topic unconditionally, so editing `rerank.md` or
+switching `ModelPrices.cheap_model` had no effect on a topic that had already
+been rated once — a refresh would keep serving ratings produced by the old
+prompt/model forever. Fixed with a fingerprint, `rank.rating_version()`
+(`sha256` of the loaded `_RERANK_TEMPLATE` text, truncated to 16 hex chars,
+plus the current `cheap_model` name), saved alongside `"scored"`/`"selected"`
+in the `rank` stage's payload. `_known_ratings()` now compares the saved
+fingerprint to the current one and returns nothing (forcing every paper to be
+re-rated) on any mismatch, including a payload saved before this fix (no
+`"rating_version"` key at all — `.get()` returns `None`, which never matches
+a real fingerprint, so old data fails safe rather than being trusted). Decided
+against a full history of fingerprinted rating sets per topic (e.g. keeping
+old and new ratings side by side) — simplest thing: a version bump invalidates
+that topic's ratings wholesale, same as changing the underlying model already
+silently changes results.
+
+**Stale-run cleanup.** A run killed hard (process killed, crash, power loss)
+never reaches `_RunRecorder.finish()`, so its `RunRow` stays `status="running"`
+in the DB forever — a normal exception is already handled (`run_pipeline`
+catches `BaseException` and calls `recorder.finish("failed", ...)` before
+re-raising), so this only affects kills the process itself can't catch.
+Fixed with `Store._reap_stale_runs()`, called once from `Store.__init__`:
+every row still `"running"` at construction time is marked `"failed"` with an
+explanatory error and `finished_at` set to now. This relies on the app's
+documented "one run at a time" design (`jobs.py`'s `JobManager`, and a single
+CLI invocation): a freshly constructed `Store` never has a run of its own in
+flight yet, so any `"running"` row already on disk must belong to a dead
+process. Accepted, narrow edge case: two *separate* processes sharing one
+`DATABASE_URL` (e.g. the CLI run against the same DB the deployed app is
+using) could have the second process's `Store()` reap the first's genuinely
+in-progress run — not guarded against, since the tool is single-user and
+already documented as one-run-at-a-time; a real fix would need a heartbeat or
+process-id column, judged not worth it for this project's scope.
+
 ## Pending (deferred to their milestone)
 
 - ~~Explicit OpenAI request timeout~~ — done, see "OpenAI request timeout" below.
+
+- ~~Ratings are never invalidated~~ / ~~a hard-killed run leaves a `running`
+  row~~ — both fixed 2026-09-27, see "Ratings invalidation and stale-run
+  cleanup" below.
 
 - **rag (40%), peft (44%) and diffusion (50%, re-measured 2026-09-27, down
   from the 60% recorded at the time) selected-stage recall still short of

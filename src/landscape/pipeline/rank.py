@@ -8,6 +8,7 @@ choices made along the way.
 
 from __future__ import annotations
 
+import hashlib
 import math
 from datetime import UTC, datetime
 from typing import Literal, NamedTuple
@@ -45,6 +46,16 @@ class _RerankBatch(BaseModel):
 # Public name for one paper's LLM rating, so callers (the pipeline's persistence
 # layer) can build known ratings without importing a private class.
 Rating = _RerankItem
+
+
+def rating_version() -> str:
+    """Fingerprint of what can change a rating: the re-rank prompt and the
+    model it's sent to. Saved alongside a topic's ratings so a later run can
+    tell whether they're still valid to reuse rather than always reusing them
+    (see DECISIONS.md "ratings invalidation") — editing `rerank.md` or
+    `ModelPrices.cheap_model` changes this and makes every saved rating stale."""
+    digest = hashlib.sha256(_RERANK_TEMPLATE.encode()).hexdigest()[:16]
+    return f"{settings.prices.cheap_model}:{digest}"
 
 
 def _cosine(a: list[float], b: list[float]) -> float:

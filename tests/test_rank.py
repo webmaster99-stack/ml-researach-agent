@@ -10,6 +10,7 @@ from landscape.pipeline.rank import (
     llm_rerank,
     rank,
     rank_papers,
+    rating_version,
     recent_cutoff_year,
     select_with_quotas,
 )
@@ -188,6 +189,19 @@ def test_llm_rerank_makes_no_llm_call_when_every_rating_is_known():
     llm_rerank("topic", papers, llm, known=known)
 
     llm.complete_structured.assert_not_called()
+
+
+def test_rating_version_changes_with_the_rerank_model_but_is_stable_otherwise():
+    v1 = rating_version()
+    v2 = rating_version()
+    assert v1 == v2  # same prompt, same model
+
+    original_model = settings.prices.cheap_model
+    try:
+        settings.prices.cheap_model = "some-other-model"
+        assert rating_version() != v1
+    finally:
+        settings.prices.cheap_model = original_model
 
 
 def test_rank_returns_every_scored_paper_alongside_the_selection():

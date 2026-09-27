@@ -187,6 +187,30 @@ class Store:
     def __init__(self, url: str | None = None) -> None:
         self.engine = make_engine(url or settings.database_url)
         SQLModel.metadata.create_all(self.engine)
+        self._reap_stale_runs()
+
+    def _reap_stale_runs(self) -> None:
+        """Fail any run still marked "running" from a previous process.
+
+        Only one run happens at a time per process (`JobManager`'s "one run at
+        a time" rule, or a single CLI invocation), and a freshly constructed
+        `Store` never has one of its own in flight yet, so a "running" row
+        already on disk at startup can only be left over from a process that
+        was killed before it could call `finish()` — never a run genuinely
+        still in progress in this process. (A run in a *different*, still-live
+        process sharing this DATABASE_URL would also get reaped here; this
+        tool is single-user and documented as one-run-at-a-time, so that's an
+        accepted, narrow edge case rather than one worth guarding against.)
+        """
+        now = _naive_utc(datetime.now(UTC))
+        with Session(self.engine) as session:
+            stale = session.exec(select(RunRow).where(RunRow.status == "running")).all()
+            for row in stale:
+                row.status = "failed"
+                row.error = "Process was killed or restarted while this run was in progress."
+                row.finished_at = now
+            if stale:
+                session.commit()
 
     # runs and spend
 

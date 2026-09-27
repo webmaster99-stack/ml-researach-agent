@@ -394,6 +394,33 @@ def test_refresh_rates_and_extracts_only_the_new_papers_and_keeps_old_versions(
     assert len(store.load_landscape(refreshed.id).papers) == 7
 
 
+def test_a_changed_rerank_prompt_or_model_invalidates_saved_ratings(
+    tmp_path, tmp_path_factory, store, monkeypatch
+):
+    env = Env(make_papers(6))
+    env.run(tmp_path, store=store)
+    env.calls.clear()
+    env.rerank_batches.clear()
+
+    # Simulate `rerank.md` or `ModelPrices.cheap_model` changing since the
+    # saved run: the saved ratings no longer match the current fingerprint.
+    monkeypatch.setattr("landscape.pipeline.run.rating_version", lambda: "changed-version")
+
+    refreshed, *_ = refresh_topic(
+        "RAG",
+        store,
+        llm=env.llm(tmp_path_factory.mktemp("cache2")),
+        arxiv_client=env.arxiv_client,
+        s2_client=env.s2_client,
+        openalex_client=env.openalex_client,
+    )
+
+    assert refreshed.version == 2
+    # None of the 6 previously-rated papers were reused; all were re-sent.
+    assert sum(len(batch) for batch in env.rerank_batches) == 6
+    assert store.load_stage("RAG", "rank")["rating_version"] == "changed-version"
+
+
 def test_a_new_topic_does_not_reuse_another_topics_ratings_but_does_reuse_extractions(
     tmp_path, tmp_path_factory, store
 ):
