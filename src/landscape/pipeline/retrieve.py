@@ -160,6 +160,12 @@ def enrich_with_semantic_scholar(
     of their references (by canonical id) for the snowball step below —
     the batch response already includes full reference data, so this is
     the only S2 batch call the pipeline needs to pay for.
+
+    `SemanticScholarClient.batch()` already degrades per chunk (a chunk that
+    fails after retries comes back as empty placeholders rather than failing
+    the call), so most candidates still get enriched even when one chunk
+    doesn't. The try/except below is just a defensive fallback for something
+    `batch()` itself doesn't catch.
     """
     query_ids: dict[str, str] = {}
     for paper in candidates:

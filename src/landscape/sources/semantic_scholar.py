@@ -153,6 +153,14 @@ class SemanticScholarClient:
         too. Chunked at `s2_batch_chunk_size` (authenticated) or
         `s2_unauthenticated_batch_chunk_size` (a conservative guess — see
         DECISIONS.md).
+
+        A chunk that still fails after `get_with_retry`'s retries (a 429 that
+        never clears, a 5xx, a transport error) does not fail the whole call:
+        it's logged and filled with empty placeholders, positionally aligned
+        like every other chunk, so callers still get enrichment for every
+        chunk that *did* succeed instead of none (see DECISIONS.md, "S2 rate
+        limiting"). The failed chunk isn't cached, so a later run retries it
+        fresh rather than replaying the failure.
         """
         if not ids:
             return []
@@ -164,7 +172,17 @@ class SemanticScholarClient:
             else settings.s2_unauthenticated_batch_chunk_size
         )
         for start in range(0, len(ids), chunk_size):
-            results.extend(self._batch_chunk(ids[start : start + chunk_size]))
+            chunk = ids[start : start + chunk_size]
+            try:
+                results.extend(self._batch_chunk(chunk))
+            except httpx.HTTPError as exc:
+                logger.warning(
+                    "Semantic Scholar batch chunk of %d ids failed (%s); "
+                    "continuing without enrichment for those ids",
+                    len(chunk),
+                    exc,
+                )
+                results.extend({} for _ in chunk)
 
         return results
 

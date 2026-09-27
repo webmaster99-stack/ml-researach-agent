@@ -205,7 +205,7 @@ def test_batch_bisects_on_400_and_isolates_the_bad_id(tmp_path):
     assert len(calls) > 1  # the top-level 400 forced at least one bisection
 
 
-def test_batch_propagates_non_400_errors_without_bisecting(tmp_path):
+def test_batch_falls_back_to_placeholders_on_a_persistent_error_without_bisecting(tmp_path):
     from unittest.mock import patch
 
     calls = []
@@ -217,14 +217,47 @@ def test_batch_propagates_non_400_errors_without_bisecting(tmp_path):
     client = make_client(tmp_path, handler)
 
     with patch("landscape.sources._http.time.sleep"):
-        try:
-            client.batch(["ARXIV:1", "ARXIV:2"])
-            raised = False
-        except httpx.HTTPStatusError:
-            raised = True
+        items = client.batch(["ARXIV:1", "ARXIV:2"])
 
-    assert raised
+    assert items == [{}, {}]  # the whole call doesn't fail; this chunk just comes back empty
     assert len(calls) == 5  # S2 retries a 500 up to 5 attempts, no bisection
+
+
+def test_batch_keeps_a_succeeding_chunks_results_when_another_chunk_fails(tmp_path, monkeypatch):
+    from unittest.mock import patch
+
+    from landscape.config import settings
+
+    # Force the unauthenticated chunk-size path regardless of a real S2_API_KEY
+    # in this repo's .env, and make it small enough to produce two chunks.
+    monkeypatch.setattr(settings, "s2_api_key", "")
+    monkeypatch.setattr(settings, "s2_unauthenticated_batch_chunk_size", 2)
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        ids = json.loads(request.content)["ids"]
+        if ids == ["BAD:1", "BAD:2"]:
+            return httpx.Response(500, json={"message": "server error"})
+        return httpx.Response(200, json=[{"paperId": i, "title": i, "abstract": "a"} for i in ids])
+
+    client = make_client(tmp_path, handler)
+
+    with patch("landscape.sources._http.time.sleep"):
+        items = client.batch(["GOOD:1", "GOOD:2", "BAD:1", "BAD:2"])
+
+    assert items[0]["title"] == "GOOD:1"
+    assert items[1]["title"] == "GOOD:2"
+    assert items[2] == {}
+    assert items[3] == {}
+
+    # the failed chunk wasn't cached, so a later call retries it, not the successful one
+    calls.clear()
+    with patch("landscape.sources._http.time.sleep"):
+        client.batch(["GOOD:1", "GOOD:2", "BAD:1", "BAD:2"])
+    retried_ids = [json.loads(c.content)["ids"] for c in calls]
+    assert ["GOOD:1", "GOOD:2"] not in retried_ids
+    assert retried_ids == [["BAD:1", "BAD:2"]] * 5
 
 
 def test_search_backs_off_longer_on_429_than_the_default(tmp_path):

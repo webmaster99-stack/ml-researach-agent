@@ -238,10 +238,32 @@ key that is documented at about 1 request/second. Changes: the keyed spacing is
 1.1s (adds ~10-15s to a cold retrieval), and `get_with_retry` now takes
 `initial_delay`/`max_delay` and honors a numeric `Retry-After` header. S2 calls
 use 5 attempts starting at 2s (2+4+8+16 = 30s of waiting) instead of the shared
-default of 3 attempts, ~3s. OpenAlex keeps the old defaults. Not changed: a
-chunk that still fails after all retries raises out of `batch()`, so enrichment
-for that run is skipped entirely (retrieve.py logs and continues); per-chunk
-partial results would be a further step.
+default of 3 attempts, ~3s. OpenAlex keeps the old defaults.
+
+**Follow-up, 2026-09-27: `batch()` now keeps a succeeding chunk's results
+when another chunk fails**, instead of the whole call raising and
+`retrieve.py`'s `enrich_with_semantic_scholar()` discarding every chunk's
+enrichment (which is what turned S2's earlier 429 into the degraded 33% peft
+selected recall investigated above — that specific run had only one chunk, so
+it made no practical difference there, but a real candidate pool spans several
+chunks). `batch()` now catches `httpx.HTTPError` per chunk (`_batch_chunk`'s
+own retries and 400-bisection already ran and gave up) and, on failure, logs a
+warning and fills that chunk's ids with empty-dict placeholders — the same
+shape `_batch_chunk` already used for a single id that 400s on its own — so
+the list `batch()` returns stays positionally aligned with `ids` either way.
+The failed chunk isn't cached (only a successful `_batch_chunk` call caches),
+so a later run retries it fresh instead of replaying the failure.
+`enrich_with_semantic_scholar`'s existing try/except around `s2_client.batch()`
+is now mostly a defensive fallback rather than the common path: it only fires
+for something `batch()` itself doesn't catch. Tests:
+`test_batch_falls_back_to_placeholders_on_a_persistent_error_without_bisecting`
+(renamed from the old "propagates" test, whose assumption this replaces) and a
+new `test_batch_keeps_a_succeeding_chunks_results_when_another_chunk_fails`.
+Not done: re-running the eval to see this land a concrete recall number back —
+the peft 429 that motivated this had only one chunk, so there's no live
+regression to point at; this is a robustness fix for pools large enough to
+need multiple batch chunks, which the 3 eval topics' ~200-candidate pools
+already are (chunked at 500 authenticated / 100 unauthenticated).
 
 *Verification (2026-09-26).* Re-running `landscape eval` after the change showed
 no 429s but the same 33% for peft at $0: that was the degraded run's ranking
