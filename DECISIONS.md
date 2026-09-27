@@ -266,8 +266,29 @@ selected 44%** ($0.0142, 215s), so selected recall is confirmed, but the cold
 run's 78% candidate recall did **not** reproduce: it depended on that run's
 live S2/OpenAlex results containing one more gold paper. Treat peft candidate
 recall as 67-78% (about one paper of run-to-run variation), not an improvement
-from the S2 fix. The README states the range. Not checked: which gold paper
-differs, or whether rag/diffusion arxiv entries are also pre-`ti:`.
+from the S2 fix. The README states the range.
+
+**Re-measured rag and diffusion cold, 2026-09-27** (same approach: a fresh
+empty cache dir, live end-to-end, no shared-cache replay). rag came back
+**candidate 50%, selected 40%**, matching the documented numbers exactly. Diffusion came
+back **candidate 50%, selected 50%**, reproduced twice (once with a live S2
+`search` 429 on the "Stable Diffusion" query that was skipped gracefully,
+once — after a 90s cooldown — clean with no 429; both gave the identical
+found/missed gold set), not the 60%/60% recorded above from the 09-23
+"Revisiting M2" live verification. Checked whether this was peft's
+stale-arxiv-cache cause: the shared `.cache/`'s diffusion `arxiv` entries do
+include several 30-result entries next to fresh 40-60-result entries for the
+*same* query+limit key — but that's arXiv's own search results shifting over
+three days, not a code change (the cache key would differ if the query or
+limit had changed), and it didn't affect gold recall either way (both
+diffusion runs found the identical 5/10 gold papers regardless of that
+variance). So diffusion's selected recall has genuinely drifted from 60% to
+50% since the 09-23 measurement — most likely S2 citation counts (which feed
+`final_score`) or the LLM re-rank output changing slightly over three days,
+not a bug from this session's work. README and CLAUDE.md updated to 50%/50%.
+Not investigated further: which specific gold paper dropped out, or whether
+it's citation-count drift, re-rank sensitivity, or something else — not worth
+another live run to pin down for a single-user portfolio project.
 
 The original note follows. M0's `.env.example` already noted a keyed request "raises
 Semantic Scholar's rate limit far above the unauthenticated ~1 req/sec";
@@ -1172,8 +1193,9 @@ local `landscape.db` are not migrated (no copy tool exists; pointing the local
 
 - ~~Explicit OpenAI request timeout~~ — done, see "OpenAI request timeout" below.
 
-- **rag (40%) and peft (44%) selected-stage recall still short of 70%**
-  after the "Revisiting M2" fixes; diffusion (60%) is close. Remaining
+- **rag (40%), peft (44%) and diffusion (50%, re-measured 2026-09-27, down
+  from the 60% recorded at the time) selected-stage recall still short of
+  70%** after the "Revisiting M2" fixes. Remaining
   misses are named specifically (RETRO/Atlas/HyDE; Adapters/Prompt-Tuning/
   Intrinsic-Dimensionality) in that section — closing them further would
   need a larger query budget than spec's "5-6" or a domain-specific seed

@@ -122,7 +122,7 @@ each stage:
 |---|---|---|---|
 | RAG | 50% | 40% | 90% (9/10) |
 | LoRA / PEFT | 67-78% | 44% | 90% (9/10) |
-| Diffusion models | 60% | 60% | 90% (9/10) |
+| Diffusion models | 50% | 50% | 90% (9/10) |
 
 **The spec's 70% selected-stage target was not met.** Recall roughly doubled
 over the milestone (aggregate ~28% to ~48%) after three diagnosed retrieval
@@ -132,7 +132,10 @@ Prompt Tuning and Intrinsic Dimensionality for PEFT), which no ranking change
 can fix. (PEFT's candidate recall moves by about one gold paper between runs
 because the live Semantic Scholar and OpenAlex searches return slightly
 different results: 67% from the cached pool, 78% in one fully cold run.
-Selected-stage recall was 44% in both.) Closing the gap would need a larger query budget or a seed list, not
+Selected-stage recall was 44% in both. Diffusion's numbers above were
+re-measured cold on 2026-09-27 — reproducibly 50%/50%, twice, down from the
+60%/60% recorded during the "Revisiting M2" fix; rag re-measured unchanged at
+50%/40%. See DECISIONS.md "Revisiting M2" for the re-measurement.) Closing the gap would need a larger query budget or a seed list, not
 another generic-pipeline tweak; the reasoning is in `DECISIONS.md`.
 
 The grounding check samples 10 extractions per topic (fixed seed) and asks a
